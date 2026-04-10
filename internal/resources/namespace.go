@@ -18,6 +18,7 @@ package resources
 
 import (
 	"fmt"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -27,16 +28,21 @@ import (
 
 // ProtectedNamespaces must never be managed by KubeLease.
 var ProtectedNamespaces = map[string]struct{}{
-	"default":         {},
-	"kube-system":     {},
-	"kube-public":     {},
-	"kube-node-lease": {},
+	"default":          {},
+	"kube-system":      {},
+	"kube-public":      {},
+	"kube-node-lease":  {},
+	"kubelease":        {},
+	"kubelease-system": {},
 }
 
 // IsProtectedNamespace reports whether name is a protected system namespace.
+// Names with the Kubernetes reserved "kube-" prefix are always protected.
 func IsProtectedNamespace(name string) bool {
-	_, ok := ProtectedNamespaces[name]
-	return ok
+	if _, ok := ProtectedNamespaces[name]; ok {
+		return true
+	}
+	return strings.HasPrefix(name, "kube-")
 }
 
 // ValidateNamespaceSpec ensures the namespace configuration is safe to apply.
@@ -54,22 +60,23 @@ func ValidateNamespaceSpec(spec platformv1alpha1.NamespaceSpec) error {
 }
 
 // OwnedByLease reports whether the Namespace is owned by the given lease UID.
+// Both management labels and a matching lease-uid annotation are required.
 func OwnedByLease(ns *corev1.Namespace, leaseName, leaseUID string) bool {
-	if ns == nil {
+	if ns == nil || leaseName == "" || leaseUID == "" {
 		return false
 	}
 	if !IsManagedByKubeLease(ns.Labels, leaseName) {
 		return false
 	}
-	if leaseUID == "" {
-		return true
+	if ns.Annotations == nil {
+		return false
 	}
 	return ns.Annotations[platformv1alpha1.AnnotationLeaseUID] == leaseUID
 }
 
 // CanAdoptNamespace reports whether an existing Namespace may be adopted.
-// Empty/unmanaged namespaces with matching name may be claimed; foreign
-// managed namespaces must not.
+// Adoption requires prior ownership by this lease name and UID. Unmanaged or
+// foreign Namespaces are never claimed, even when the name matches.
 func CanAdoptNamespace(ns *corev1.Namespace, leaseName, leaseUID string) bool {
 	if ns == nil {
 		return false
@@ -77,23 +84,15 @@ func CanAdoptNamespace(ns *corev1.Namespace, leaseName, leaseUID string) bool {
 	if IsProtectedNamespace(ns.Name) {
 		return false
 	}
-	if OwnedByLease(ns, leaseName, leaseUID) {
+	return OwnedByLease(ns, leaseName, leaseUID)
+}
+
+// NamespaceUIDMatches reports whether statusUID is empty (legacy) or equals liveUID.
+func NamespaceUIDMatches(statusUID, liveUID string) bool {
+	if statusUID == "" || liveUID == "" {
 		return true
 	}
-	// Refuse if managed by a different lease.
-	if ns.Labels[platformv1alpha1.LabelManagedBy] == platformv1alpha1.ManagedByValue {
-		other := ns.Labels[platformv1alpha1.LabelLease]
-		if other != "" && other != leaseName {
-			return false
-		}
-		otherUID := ns.Annotations[platformv1alpha1.AnnotationLeaseUID]
-		if otherUID != "" && otherUID != leaseUID {
-			return false
-		}
-	}
-	// Unmanaged namespace with the desired name: allow claim.
-	return ns.Labels[platformv1alpha1.LabelManagedBy] != platformv1alpha1.ManagedByValue ||
-		ns.Labels[platformv1alpha1.LabelLease] == leaseName
+	return statusUID == liveUID
 }
 
 // DesiredNamespace builds the Namespace object for a lease.

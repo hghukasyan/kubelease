@@ -118,7 +118,9 @@ func (r *ClusterTargetReconciler) reconcileDelete(ctx context.Context, target *p
 			ObservedGeneration: target.Generation,
 		})
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		return ctrl.Result{RequeueAfter: clusterTargetBackoff}, nil
 	}
 
@@ -142,20 +144,29 @@ func (r *ClusterTargetReconciler) reconcileDelete(ctx context.Context, target *p
 
 func (r *ClusterTargetReconciler) countReferencingLeases(ctx context.Context, targetName string) (int, error) {
 	var list platformv1alpha1.EnvironmentLeaseList
-	if err := r.List(ctx, &list, client.MatchingFields{indexClusterRefName: targetName}); err != nil {
-		if err := r.List(ctx, &list); err != nil {
-			return 0, err
-		}
-		n := 0
-		for i := range list.Items {
-			ref := list.Items[i].Spec.ClusterRef
-			if ref != nil && ref.Name == targetName {
-				n++
-			}
-		}
-		return n, nil
+	if err := r.List(ctx, &list); err != nil {
+		return 0, err
 	}
-	return len(list.Items), nil
+	n := 0
+	for i := range list.Items {
+		if leaseReferencesTarget(&list.Items[i], targetName) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func leaseReferencesTarget(leaseObj *platformv1alpha1.EnvironmentLease, targetName string) bool {
+	if leaseObj == nil || targetName == "" {
+		return false
+	}
+	if leaseObj.Spec.ClusterRef != nil && leaseObj.Spec.ClusterRef.Name == targetName {
+		return true
+	}
+	if leaseObj.Status.Cluster != nil && leaseObj.Status.Cluster.Name == targetName {
+		return true
+	}
+	return false
 }
 
 func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *platformv1alpha1.ClusterTarget) (ctrl.Result, error) {
@@ -179,7 +190,9 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 		r.setTargetConditions(target, false, false, false,
 			platformv1alpha1.ReasonCredentialsInvalid, err.Error())
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		return ctrl.Result{RequeueAfter: clusterTargetBackoff}, nil
 	}
 
@@ -195,7 +208,9 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 			ObservedGeneration: target.Generation,
 		})
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		metrics.ClusterConnectionFailuresTotal.Inc()
 		metrics.ClusterHealth.WithLabelValues(target.Name).Set(0)
 		return ctrl.Result{RequeueAfter: clusterTargetBackoff}, nil
@@ -206,7 +221,9 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 		r.setTargetConditions(target, false, false, false,
 			platformv1alpha1.ReasonCredentialsInvalid, err.Error())
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		metrics.ClusterHealth.WithLabelValues(target.Name).Set(0)
 		return ctrl.Result{RequeueAfter: clusterTargetBackoff}, nil
 	}
@@ -215,7 +232,9 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 		r.setTargetConditions(target, false, true, false,
 			platformv1alpha1.ReasonClusterUnreachable, err.Error())
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		metrics.ClusterHealth.WithLabelValues(target.Name).Set(0)
 		return ctrl.Result{RequeueAfter: clusterTargetBackoff}, nil
 	}
@@ -234,7 +253,9 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 			ObservedGeneration: target.Generation,
 		})
 		target.Status.ObservedGeneration = target.Generation
-		_ = r.Status().Update(ctx, target)
+		if err := r.Status().Update(ctx, target); err != nil {
+			return ctrl.Result{}, err
+		}
 		metrics.ClusterHealth.WithLabelValues(target.Name).Set(0)
 		if r.Provider != nil {
 			r.Provider.Invalidate(target.Name)

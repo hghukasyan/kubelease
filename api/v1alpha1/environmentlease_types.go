@@ -88,6 +88,7 @@ const (
 	ReasonCleanupFailed               = "CleanupFailed"
 	ReasonRenewalRejected             = "RenewalRejected"
 	ReasonNamespaceAdoptRefused       = "NamespaceAdoptRefused"
+	ReasonNamespaceUIDMismatch        = "NamespaceUIDMismatch"
 	ReasonTargetClusterUnavailable    = "TargetClusterUnavailable"
 	ReasonTargetNotFound              = "TargetNotFound"
 	ReasonTargetDisabled              = "TargetDisabled"
@@ -365,6 +366,12 @@ type EnvironmentLeaseStatus struct {
 	// Namespace is the name of the managed Namespace.
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
+
+	// NamespaceUID is the Kubernetes UID of the managed Namespace captured at
+	// provision time. Cleanup and adoption refuse to proceed if the live
+	// Namespace UID differs (same name, recreated object).
+	// +optional
+	NamespaceUID string `json:"namespaceUID,omitempty"`
 
 	// Cluster identifies the target cluster hosting the Namespace.
 	// +optional

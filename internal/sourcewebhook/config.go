@@ -126,6 +126,9 @@ type Server struct {
 	TokenProvider TokenProvider
 	// GitHubSecretProvider supplies the GitHub webhook HMAC secret.
 	GitHubSecretProvider TokenProvider
+	// GitHubDeliveryNamespace is the namespace of the ConfigMap that records
+	// processed GitHub delivery IDs. Empty disables the durable ledger (tests).
+	GitHubDeliveryNamespace string
 }
 
 func (s *Server) clock() lease.Clock {

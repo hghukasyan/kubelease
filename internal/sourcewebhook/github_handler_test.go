@@ -312,6 +312,52 @@ func TestGitHubLeaseNameExample(t *testing.T) {
 	}
 }
 
+func TestGitHubReplayAfterReopenDoesNotExpire(t *testing.T) {
+	t.Parallel()
+	srv := newGitHubServer(t, previewPolicy())
+	srv.GitHubDeliveryNamespace = "kubelease-system"
+	h := srv.Handler()
+
+	open := prPayload("opened", "payments-api", 55, false, "sha", "branch")
+	if resp := doGitHub(t, h, githubTestSecret, open, "d-open-55"); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("open=%d", resp.StatusCode)
+	}
+	closed := prPayload("closed", "payments-api", 55, false, "sha", "branch")
+	if resp := doGitHub(t, h, githubTestSecret, closed, "d-close-55"); resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("close=%d", resp.StatusCode)
+	}
+	// Fake client deletes immediately (no controller finalizer). Ignore NotFound
+	// if the expire path already removed the object.
+	leaseObj := &platformv1alpha1.EnvironmentLease{ObjectMeta: metav1.ObjectMeta{Name: "payments-api-pr-55"}}
+	_ = srv.Client.Delete(context.Background(), leaseObj)
+	got := &platformv1alpha1.EnvironmentLease{}
+	if err := srv.Client.Get(context.Background(), types.NamespacedName{Name: "payments-api-pr-55"}, got); err == nil {
+		t.Fatal("expected lease to be gone after close")
+	}
+
+	reopen := prPayload("reopened", "payments-api", 55, false, "sha2", "branch")
+	if resp := doGitHub(t, h, githubTestSecret, reopen, "d-reopen-55"); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("reopen=%d", resp.StatusCode)
+	}
+
+	replay := doGitHub(t, h, githubTestSecret, closed, "d-close-55")
+	if replay.StatusCode != http.StatusOK {
+		t.Fatalf("replay close=%d", replay.StatusCode)
+	}
+	got = &platformv1alpha1.EnvironmentLease{}
+	if err := srv.Client.Get(context.Background(), types.NamespacedName{Name: "payments-api-pr-55"}, got); err != nil {
+		t.Fatalf("reopened lease must survive close replay: %v", err)
+	}
+	if !got.DeletionTimestamp.IsZero() {
+		t.Fatal("replayed close must not delete the reopened lease")
+	}
+
+	replayOpen := doGitHub(t, h, githubTestSecret, open, "d-open-55")
+	if replayOpen.StatusCode != http.StatusOK {
+		t.Fatalf("replay open=%d", replayOpen.StatusCode)
+	}
+}
+
 func TestVerifyGitHubSignatureHelper(t *testing.T) {
 	t.Parallel()
 	body := []byte(`{"ok":true}`)

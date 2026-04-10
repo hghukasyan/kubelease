@@ -98,6 +98,17 @@ func Decide(
 	needsPlacement := leaseObj.Spec.Placement != nil ||
 		(policy != nil && policy.Spec.Placement != nil && policy.Spec.Placement.Selector != nil)
 
+	provisioned := leaseObj.Status.Namespace != ""
+	sticky := ""
+	if leaseObj.Status.Cluster != nil {
+		sticky = leaseObj.Status.Cluster.Name
+	}
+
+	// After a Namespace exists, never follow a mutated clusterRef or selector.
+	if provisioned && sticky != "" {
+		return Decision{ClusterName: sticky}, nil
+	}
+
 	// 1. Explicit clusterRef
 	if leaseObj.Spec.ClusterRef != nil && leaseObj.Spec.ClusterRef.Name != "" {
 		name := leaseObj.Spec.ClusterRef.Name
@@ -109,12 +120,6 @@ func Decide(
 			return Decision{}, err
 		}
 		return Decision{ClusterName: name}, nil
-	}
-
-	provisioned := leaseObj.Status.Namespace != ""
-	sticky := ""
-	if leaseObj.Status.Cluster != nil {
-		sticky = leaseObj.Status.Cluster.Name
 	}
 
 	// 2–3. Sticky selection

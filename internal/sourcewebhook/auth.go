@@ -40,20 +40,14 @@ type SecretTokenProvider struct {
 	Name      string
 	Key       string
 
-	mu    sync.RWMutex
-	cache string
+	mu      sync.RWMutex
+	cache   string
+	cacheRV string
 }
 
-// Token fetches (and caches) the Secret token.
+// Token fetches the Secret token. The Secret is re-read on every call so
+// rotations take effect without restarting the webhook process.
 func (p *SecretTokenProvider) Token(ctx context.Context) (string, error) {
-	p.mu.RLock()
-	if p.cache != "" {
-		tok := p.cache
-		p.mu.RUnlock()
-		return tok, nil
-	}
-	p.mu.RUnlock()
-
 	secret := &corev1.Secret{}
 	if err := p.Client.Get(ctx, types.NamespacedName{Namespace: p.Namespace, Name: p.Name}, secret); err != nil {
 		return "", fmt.Errorf("get token secret %s/%s: %w", p.Namespace, p.Name, err)
@@ -65,6 +59,7 @@ func (p *SecretTokenProvider) Token(ctx context.Context) (string, error) {
 	tok := string(raw)
 	p.mu.Lock()
 	p.cache = tok
+	p.cacheRV = secret.ResourceVersion
 	p.mu.Unlock()
 	return tok, nil
 }
@@ -73,6 +68,7 @@ func (p *SecretTokenProvider) Token(ctx context.Context) (string, error) {
 func (p *SecretTokenProvider) Invalidate() {
 	p.mu.Lock()
 	p.cache = ""
+	p.cacheRV = ""
 	p.mu.Unlock()
 }
 

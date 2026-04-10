@@ -558,6 +558,111 @@ var _ = Describe("EnvironmentLease Controller", func() {
 		Expect(nsList.Items[0].Name).To(Equal(nsName))
 	})
 
+	It("recovers a generateName Namespace after crash before status persist", func() {
+		name := "lease-crash-generatename"
+		leaseObj := newLease(name)
+		leaseObj.Spec.Namespace.Name = ""
+		leaseObj.Spec.Namespace.GenerateName = "preview-"
+		Expect(k8sClient.Create(ctx, leaseObj)).To(Succeed())
+
+		got := reconcileUntilActive(name)
+		nsName := got.Status.Namespace
+		Expect(nsName).NotTo(BeEmpty())
+		Expect(got.Status.NamespaceUID).NotTo(BeEmpty())
+
+		patched := got.DeepCopy()
+		patched.Status.Namespace = ""
+		patched.Status.NamespaceUID = ""
+		Expect(k8sClient.Status().Update(ctx, patched)).To(Succeed())
+
+		req := reconcile.Request{NamespacedName: types.NamespacedName{Name: name}}
+		Eventually(func(g Gomega) {
+			_, err := reconciler.Reconcile(ctx, req)
+			g.Expect(err).NotTo(HaveOccurred())
+			current := &platformv1alpha1.EnvironmentLease{}
+			g.Expect(k8sClient.Get(ctx, req.NamespacedName, current)).To(Succeed())
+			g.Expect(current.Status.Namespace).To(Equal(nsName))
+			g.Expect(current.Status.Phase).To(Equal(platformv1alpha1.LeasePhaseActive))
+		}, "10s", "200ms").Should(Succeed())
+
+		nsList := &corev1.NamespaceList{}
+		Expect(k8sClient.List(ctx, nsList, client.MatchingLabels{
+			platformv1alpha1.LabelLease: name,
+		})).To(Succeed())
+		Expect(nsList.Items).To(HaveLen(1))
+		Expect(nsList.Items[0].Name).To(Equal(nsName))
+	})
+
+	It("refuses to adopt an unmanaged Namespace with the requested name", func() {
+		name := "lease-refuse-adopt"
+		nsName := "preview-" + name
+		Expect(k8sClient.Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nsName}})).To(Succeed())
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nsName}})
+		})
+
+		leaseObj := newLease(name)
+		leaseObj.Spec.Namespace.Name = nsName
+		Expect(k8sClient.Create(ctx, leaseObj)).To(Succeed())
+		DeferCleanup(func() { _ = k8sClient.Delete(ctx, leaseObj) })
+
+		req := reconcile.Request{NamespacedName: types.NamespacedName{Name: name}}
+		Eventually(func(g Gomega) {
+			_, err := reconciler.Reconcile(ctx, req)
+			g.Expect(err).To(HaveOccurred())
+			got := &platformv1alpha1.EnvironmentLease{}
+			g.Expect(k8sClient.Get(ctx, req.NamespacedName, got)).To(Succeed())
+			g.Expect(got.Status.Phase).To(Equal(platformv1alpha1.LeasePhaseFailed))
+		}, "10s", "200ms").Should(Succeed())
+
+		ns := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: nsName}, ns)).To(Succeed())
+		Expect(ns.Labels[platformv1alpha1.LabelManagedBy]).To(BeEmpty())
+	})
+
+	It("does not delete a recreated Namespace with a different UID", func() {
+		name := "lease-ns-uid"
+		Expect(k8sClient.Create(ctx, newLease(name))).To(Succeed())
+		got := reconcileUntilActive(name)
+		nsName := got.Status.Namespace
+		oldUID := got.Status.NamespaceUID
+		Expect(oldUID).NotTo(BeEmpty())
+
+		ns := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: nsName}, ns)).To(Succeed())
+		Expect(k8sClient.Delete(ctx, ns)).To(Succeed())
+		Eventually(func(g Gomega) {
+			finalizeNamespace(g, nsName)
+			g.Expect(apierrors.IsNotFound(
+				k8sClient.Get(ctx, types.NamespacedName{Name: nsName}, &corev1.Namespace{}),
+			)).To(BeTrue())
+		}, "30s", "200ms").Should(Succeed())
+
+		replacement := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nsName}}
+		Expect(k8sClient.Create(ctx, replacement)).To(Succeed())
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: nsName}})
+		})
+
+		setClock(got.Status.ExpiresAt.Add(time.Minute))
+		req := reconcile.Request{NamespacedName: types.NamespacedName{Name: name}}
+		_, err := reconciler.Reconcile(ctx, req)
+		Expect(err).NotTo(HaveOccurred())
+
+		live := &corev1.Namespace{}
+		Expect(k8sClient.Get(ctx, types.NamespacedName{Name: nsName}, live)).To(Succeed())
+		Expect(live.DeletionTimestamp.IsZero()).To(BeTrue())
+		Expect(string(live.UID)).NotTo(Equal(oldUID))
+
+		current := &platformv1alpha1.EnvironmentLease{}
+		Expect(k8sClient.Get(ctx, req.NamespacedName, current)).To(Succeed())
+		Expect(current.Status.Phase).To(Equal(platformv1alpha1.LeasePhaseCleaning))
+		Expect(current.Status.Conditions).To(ContainElement(SatisfyAll(
+			HaveField("Type", platformv1alpha1.ConditionCleanup),
+			HaveField("Status", metav1.ConditionFalse),
+		)))
+	})
+
 	It("completes cleanup when Namespace is already gone after crash", func() {
 		name := "lease-crash-cleanup"
 		Expect(k8sClient.Create(ctx, newLease(name))).To(Succeed())

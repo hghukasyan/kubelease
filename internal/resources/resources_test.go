@@ -75,6 +75,12 @@ func TestIsProtectedNamespace(t *testing.T) {
 	if IsProtectedNamespace("preview-abc") {
 		t.Fatal("preview-abc should not be protected")
 	}
+	if !IsProtectedNamespace("kubelease-system") {
+		t.Fatal("kubelease-system should be protected")
+	}
+	if !IsProtectedNamespace("kube-foo") {
+		t.Fatal("kube- prefix should be protected")
+	}
 }
 
 func TestValidateNamespaceSpec(t *testing.T) {
@@ -182,6 +188,58 @@ func TestDesiredNetworkPolicy(t *testing.T) {
 	leaseObj.Spec.NetworkPolicy.DefaultDeny = false
 	if DesiredNetworkPolicy(leaseObj, "preview-r82jx") != nil {
 		t.Fatal("expected nil when defaultDeny=false")
+	}
+}
+
+func TestCanAdoptNamespaceRequiresUID(t *testing.T) {
+	t.Parallel()
+	owned := &corev1.Namespace{
+		ObjectMeta: metav1.ObjectMeta{
+			Name: "preview-a",
+			Labels: map[string]string{
+				platformv1alpha1.LabelManagedBy: platformv1alpha1.ManagedByValue,
+				platformv1alpha1.LabelLease:     "lease-a",
+			},
+			Annotations: map[string]string{
+				platformv1alpha1.AnnotationLeaseUID: "uid-1",
+			},
+		},
+	}
+	if !CanAdoptNamespace(owned, "lease-a", "uid-1") {
+		t.Fatal("expected adopt owned namespace")
+	}
+	if CanAdoptNamespace(owned, "lease-a", "uid-other") {
+		t.Fatal("must refuse UID mismatch")
+	}
+
+	unmanaged := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "preview-a"}}
+	if CanAdoptNamespace(unmanaged, "lease-a", "uid-1") {
+		t.Fatal("must refuse unmanaged namespace")
+	}
+
+	missingUID := owned.DeepCopy()
+	missingUID.Annotations = map[string]string{}
+	if CanAdoptNamespace(missingUID, "lease-a", "uid-1") {
+		t.Fatal("must refuse managed namespace without lease-uid")
+	}
+
+	protected := owned.DeepCopy()
+	protected.Name = "kubelease-system"
+	if CanAdoptNamespace(protected, "lease-a", "uid-1") {
+		t.Fatal("must refuse protected namespace")
+	}
+}
+
+func TestNamespaceUIDMatches(t *testing.T) {
+	t.Parallel()
+	if !NamespaceUIDMatches("", "live") {
+		t.Fatal("legacy empty status UID should match")
+	}
+	if !NamespaceUIDMatches("abc", "abc") {
+		t.Fatal("equal UIDs should match")
+	}
+	if NamespaceUIDMatches("abc", "xyz") {
+		t.Fatal("different UIDs must not match")
 	}
 }
 

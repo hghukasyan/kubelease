@@ -82,6 +82,26 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	deliveryID := r.Header.Get(HeaderGitHubDelivery)
 	actionLabel = "github:" + eventType
 
+	if eventType == "pull_request" {
+		if deliveryID == "" {
+			resultLabel = resultInvalid
+			writeJSON(w, http.StatusBadRequest, responseBody{Status: "error", Message: "missing X-GitHub-Delivery"})
+			return
+		}
+		seen, seenErr := s.githubDeliverySeen(ctx, deliveryID)
+		if seenErr != nil {
+			resultLabel = resultError
+			s.Log.Error(seenErr, "github delivery ledger unavailable")
+			writeJSON(w, http.StatusServiceUnavailable, responseBody{Status: "error", Message: "delivery ledger unavailable"})
+			return
+		}
+		if seen {
+			resultLabel = resultDuplicate
+			writeJSON(w, http.StatusOK, responseBody{Status: "ok", Message: "duplicate github delivery", Duplicate: true})
+			return
+		}
+	}
+
 	switch eventType {
 	case "ping":
 		resultLabel = resultOK
@@ -147,6 +167,14 @@ func (s *Server) handleGitHub(w http.ResponseWriter, r *http.Request) {
 	status := "ok"
 	if out.StatusCode >= 400 {
 		status = "error"
+	}
+	if out.StatusCode >= 200 && out.StatusCode < 300 {
+		if recErr := s.recordGitHubDelivery(ctx, deliveryID); recErr != nil {
+			resultLabel = resultError
+			s.Log.Error(recErr, "failed to record github delivery", "delivery", deliveryID)
+			writeJSON(w, http.StatusInternalServerError, responseBody{Status: "error", Message: "internal error"})
+			return
+		}
 	}
 	if mapped := mapSourceAction(ev.Action); mapped != "" {
 		result := appmetrics.ResultSuccess

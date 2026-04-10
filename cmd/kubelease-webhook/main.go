@@ -110,10 +110,11 @@ func main() {
 		Key:       cfg.TokenSecretKey,
 	}
 	srv := &sourcewebhook.Server{
-		Client:        c,
-		Config:        cfg,
-		Log:           log,
-		TokenProvider: tokenProvider,
+		Client:                  c,
+		Config:                  cfg,
+		Log:                     log,
+		TokenProvider:           tokenProvider,
+		GitHubDeliveryNamespace: cfg.TokenSecretNamespace,
 	}
 	if cfg.GitHubEnabled {
 		srv.GitHubSecretProvider = &sourcewebhook.SecretTokenProvider{

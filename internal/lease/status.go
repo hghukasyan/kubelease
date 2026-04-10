@@ -25,7 +25,8 @@ import (
 // StatusEqual reports whether two statuses are semantically equal for skipping
 // unnecessary status writes. LastTransitionTime is ignored.
 func StatusEqual(a, b platformv1alpha1.EnvironmentLeaseStatus) bool {
-	if a.Phase != b.Phase || a.Namespace != b.Namespace || a.ObservedGeneration != b.ObservedGeneration {
+	if a.Phase != b.Phase || a.Namespace != b.Namespace || a.NamespaceUID != b.NamespaceUID ||
+		a.ObservedGeneration != b.ObservedGeneration {
 		return false
 	}
 	if !clusterStatusEqual(a.Cluster, b.Cluster) {

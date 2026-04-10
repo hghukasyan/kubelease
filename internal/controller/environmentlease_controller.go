@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -67,6 +68,8 @@ const (
 	eventCleanupCompleted = "CleanupCompleted"
 	eventCleanupFailed    = "CleanupFailed"
 )
+
+var errStaleLeaseActivity = errors.New("stale lease activity; requeue")
 
 // EnvironmentLeaseReconciler reconciles EnvironmentLease objects.
 type EnvironmentLeaseReconciler struct {
@@ -123,8 +126,17 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	}
 
 	if !controllerutil.ContainsFinalizer(leaseObj, platformv1alpha1.FinalizerName) {
-		controllerutil.AddFinalizer(leaseObj, platformv1alpha1.FinalizerName)
-		if err := r.Update(ctx, leaseObj); err != nil {
+		if err := retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+			current := &platformv1alpha1.EnvironmentLease{}
+			if err := r.Get(ctx, req.NamespacedName, current); err != nil {
+				return err
+			}
+			if controllerutil.ContainsFinalizer(current, platformv1alpha1.FinalizerName) {
+				return nil
+			}
+			controllerutil.AddFinalizer(current, platformv1alpha1.FinalizerName)
+			return r.Update(ctx, current)
+		}); err != nil {
 			return ctrl.Result{}, fmt.Errorf("add finalizer: %w", err)
 		}
 		return ctrl.Result{Requeue: true}, nil
@@ -185,6 +197,12 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 
 	lease.SyncExpirationStatus(leaseObj, resolved.IdleTTL, r.now())
 
+	if stale, err := r.refreshBeforeExpiration(ctx, leaseObj, resolved); err != nil {
+		return ctrl.Result{}, err
+	} else if stale {
+		return ctrl.Result{Requeue: true}, nil
+	}
+
 	// Detect renewal for events/metrics (expiresAt moved later).
 	if previousExpires != nil && leaseObj.Status.ExpiresAt != nil &&
 		leaseObj.Status.ExpiresAt.After(*previousExpires) &&
@@ -203,6 +221,9 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	result, err := r.reconcileActive(ctx, leaseObj, previousPhase, resolved, pol)
 	lease.EnsureObservedGeneration(leaseObj)
 	if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
+		if errors.Is(patchErr, errStaleLeaseActivity) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		return ctrl.Result{}, patchErr
 	}
 	if err != nil {
@@ -252,6 +273,7 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 	} else {
 		leaseObj.Status.Cluster.Name = sess.Name
 	}
+	clusterStatus := *leaseObj.Status.Cluster
 	lease.SetCondition(leaseObj, platformv1alpha1.ConditionTargetClusterReady, metav1.ConditionTrue,
 		platformv1alpha1.ReasonEnvironmentReady, fmt.Sprintf("Using cluster %s", sess.Name))
 
@@ -266,7 +288,8 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 			return ctrl.Result{}, err
 		}
 		leaseObj.Status.Effective = resolved.ToEffectiveStatus()
-		leaseObj.Status.Cluster = &platformv1alpha1.ClusterStatus{Name: sess.Name}
+		leaseObj.Status.Cluster = &clusterStatus
+		leaseObj.Status.Cluster.Name = sess.Name
 	}
 
 	// Avoid Failed↔Provisioning flap: only mark provisioning when not already Failed
@@ -290,18 +313,8 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		return ctrl.Result{}, err
 	}
 	r.observeOp(sess, "create", nil)
-	if leaseObj.Status.Namespace != nsName {
-		leaseObj.Status.Namespace = nsName
-		// Persist namespace identity immediately to avoid generateName leaks.
-		if err := r.Status().Update(ctx, leaseObj); err != nil {
-			return ctrl.Result{}, fmt.Errorf("persist status.namespace: %w", err)
-		}
-		// Refresh for subsequent status writes.
-		if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
-			return ctrl.Result{}, err
-		}
-		leaseObj.Status.Effective = resolved.ToEffectiveStatus()
-		leaseObj.Status.Cluster = &platformv1alpha1.ClusterStatus{Name: sess.Name}
+	if err := r.persistNamespaceIdentity(ctx, sess, leaseObj, resolved, clusterStatus, nsName); err != nil {
+		return ctrl.Result{}, err
 	}
 	if created {
 		log.Info("provisioning environment", "lease", leaseObj.Name, "namespace", nsName, "cluster", sess.Name)
@@ -440,12 +453,91 @@ func (r *EnvironmentLeaseReconciler) resolveTargetSession(
 	leaseObj *platformv1alpha1.EnvironmentLease,
 ) (*remote.TargetSession, error) {
 	name := platformv1alpha1.LocalClusterName
-	if leaseObj.Spec.ClusterRef != nil && leaseObj.Spec.ClusterRef.Name != "" {
+	// After provision, cleanup must follow the cluster that hosts the Namespace.
+	if leaseObj.Status.Namespace != "" && leaseObj.Status.Cluster != nil && leaseObj.Status.Cluster.Name != "" {
+		name = leaseObj.Status.Cluster.Name
+	} else if leaseObj.Spec.ClusterRef != nil && leaseObj.Spec.ClusterRef.Name != "" {
 		name = leaseObj.Spec.ClusterRef.Name
 	} else if leaseObj.Status.Cluster != nil && leaseObj.Status.Cluster.Name != "" {
 		name = leaseObj.Status.Cluster.Name
 	}
 	return remote.ResolveNamedTarget(ctx, r.Client, r.Client, r.Provider, name)
+}
+
+func (r *EnvironmentLeaseReconciler) refreshBeforeExpiration(
+	ctx context.Context,
+	leaseObj *platformv1alpha1.EnvironmentLease,
+	resolved policy.Resolved,
+) (bool, error) {
+	fresh := &platformv1alpha1.EnvironmentLease{}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), fresh); err != nil {
+		return false, fmt.Errorf("refresh EnvironmentLease before expiration: %w", err)
+	}
+	if !fresh.DeletionTimestamp.IsZero() {
+		return true, nil
+	}
+	if fresh.Generation != leaseObj.Generation {
+		return true, nil
+	}
+	if activityNewer(fresh.Status.LastActivityAt, leaseObj.Status.LastActivityAt) {
+		leaseObj.Status.LastActivityAt = fresh.Status.LastActivityAt.DeepCopy()
+		lease.SyncExpirationStatus(leaseObj, resolved.IdleTTL, r.now())
+	}
+	return false, nil
+}
+
+func activityNewer(latest, current *metav1.Time) bool {
+	if latest == nil {
+		return false
+	}
+	if current == nil {
+		return true
+	}
+	return latest.After(current.Time)
+}
+
+func (r *EnvironmentLeaseReconciler) persistNamespaceIdentity(
+	ctx context.Context,
+	sess *remote.TargetSession,
+	leaseObj *platformv1alpha1.EnvironmentLease,
+	resolved policy.Resolved,
+	clusterStatus platformv1alpha1.ClusterStatus,
+	nsName string,
+) error {
+	nsUID, err := r.lookupNamespaceUID(ctx, sess, nsName)
+	if err != nil {
+		return err
+	}
+	if leaseObj.Status.Namespace == nsName && leaseObj.Status.NamespaceUID == nsUID {
+		return nil
+	}
+	leaseObj.Status.Namespace = nsName
+	leaseObj.Status.NamespaceUID = nsUID
+	// Persist namespace identity immediately to avoid generateName leaks.
+	if err := r.Status().Update(ctx, leaseObj); err != nil {
+		return fmt.Errorf("persist status.namespace: %w", err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
+		return err
+	}
+	leaseObj.Status.Effective = resolved.ToEffectiveStatus()
+	leaseObj.Status.Cluster = &clusterStatus
+	leaseObj.Status.Cluster.Name = sess.Name
+	leaseObj.Status.Namespace = nsName
+	leaseObj.Status.NamespaceUID = nsUID
+	return nil
+}
+
+func (r *EnvironmentLeaseReconciler) lookupNamespaceUID(
+	ctx context.Context,
+	sess *remote.TargetSession,
+	name string,
+) (string, error) {
+	ns := &corev1.Namespace{}
+	if err := sess.Client.Get(ctx, types.NamespacedName{Name: name}, ns); err != nil {
+		return "", fmt.Errorf("get namespace %s for UID: %w", name, err)
+	}
+	return string(ns.UID), nil
 }
 
 func (r *EnvironmentLeaseReconciler) handleTargetError(
@@ -575,7 +667,13 @@ func (r *EnvironmentLeaseReconciler) reconcileExpired(
 				platformv1alpha1.ReasonOwnershipMismatch, err.Error())
 			lease.EnsureObservedGeneration(leaseObj)
 			if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
+				if errors.Is(patchErr, errStaleLeaseActivity) {
+					return ctrl.Result{Requeue: true}, nil
+				}
 				return ctrl.Result{}, patchErr
+			}
+			if r.Recorder != nil {
+				r.Recorder.Event(leaseObj, corev1.EventTypeWarning, eventCleanupFailed, err.Error())
 			}
 			// Stop hot-looping; operator must fix identity or set force-cleanup-acknowledged.
 			return ctrl.Result{}, nil
@@ -587,6 +685,9 @@ func (r *EnvironmentLeaseReconciler) reconcileExpired(
 		}
 		lease.EnsureObservedGeneration(leaseObj)
 		if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
+			if errors.Is(patchErr, errStaleLeaseActivity) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			return ctrl.Result{}, patchErr
 		}
 		return ctrl.Result{RequeueAfter: targetUnavailableAfter}, nil
@@ -595,6 +696,9 @@ func (r *EnvironmentLeaseReconciler) reconcileExpired(
 		lease.MarkCleaning(leaseObj, "Waiting for namespace deletion")
 		lease.EnsureObservedGeneration(leaseObj)
 		if err := r.patchStatusIfChanged(ctx, leaseObj, before); err != nil {
+			if errors.Is(err, errStaleLeaseActivity) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: cleanupRequeueAfter}, nil
@@ -603,6 +707,9 @@ func (r *EnvironmentLeaseReconciler) reconcileExpired(
 	lease.MarkCleanupComplete(leaseObj)
 	lease.EnsureObservedGeneration(leaseObj)
 	if err := r.patchStatusIfChanged(ctx, leaseObj, before); err != nil {
+		if errors.Is(err, errStaleLeaseActivity) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		return ctrl.Result{}, err
 	}
 	if firstExpiry && r.Recorder != nil {
@@ -653,7 +760,13 @@ func (r *EnvironmentLeaseReconciler) reconcileDelete(
 			lease.SetCondition(leaseObj, platformv1alpha1.ConditionCleanup, metav1.ConditionFalse,
 				platformv1alpha1.ReasonOwnershipMismatch, err.Error())
 			if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
+				if errors.Is(patchErr, errStaleLeaseActivity) {
+					return ctrl.Result{Requeue: true}, nil
+				}
 				return ctrl.Result{}, patchErr
+			}
+			if r.Recorder != nil {
+				r.Recorder.Event(leaseObj, corev1.EventTypeWarning, eventCleanupFailed, err.Error())
 			}
 			return ctrl.Result{}, nil
 		}
@@ -663,6 +776,9 @@ func (r *EnvironmentLeaseReconciler) reconcileDelete(
 			r.Recorder.Event(leaseObj, corev1.EventTypeWarning, eventCleanupFailed, err.Error())
 		}
 		if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
+			if errors.Is(patchErr, errStaleLeaseActivity) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			return ctrl.Result{}, patchErr
 		}
 		// Keep finalizer; back off while remote is unavailable (RequireRemoteCleanup).
@@ -670,6 +786,9 @@ func (r *EnvironmentLeaseReconciler) reconcileDelete(
 	}
 	if !done {
 		if err := r.patchStatusIfChanged(ctx, leaseObj, before); err != nil {
+			if errors.Is(err, errStaleLeaseActivity) {
+				return ctrl.Result{Requeue: true}, nil
+			}
 			return ctrl.Result{}, err
 		}
 		return ctrl.Result{RequeueAfter: cleanupRequeueAfter}, nil
@@ -677,6 +796,9 @@ func (r *EnvironmentLeaseReconciler) reconcileDelete(
 
 	lease.MarkCleanupComplete(leaseObj)
 	if err := r.patchStatusIfChanged(ctx, leaseObj, before); err != nil {
+		if errors.Is(err, errStaleLeaseActivity) {
+			return ctrl.Result{Requeue: true}, nil
+		}
 		return ctrl.Result{}, err
 	}
 	if r.Recorder != nil {
@@ -727,12 +849,23 @@ func (r *EnvironmentLeaseReconciler) cleanupEnvironment(
 	defer release()
 
 	// Prevent deleting the same Namespace name on a different cluster after credential swap.
-	if !sess.Local && leaseObj.Status.Cluster != nil && leaseObj.Status.Cluster.RemoteIdentity != "" {
+	if !sess.Local {
+		expected := ""
+		if leaseObj.Status.Cluster != nil {
+			expected = leaseObj.Status.Cluster.RemoteIdentity
+		}
+		if expected == "" {
+			err := fmt.Errorf("%s: remote identity not recorded; refusing cleanup",
+				platformv1alpha1.ReasonRemoteCleanupBlocked)
+			lease.SetCondition(leaseObj, platformv1alpha1.ConditionCleanup, metav1.ConditionFalse,
+				platformv1alpha1.ReasonRemoteCleanupBlocked, err.Error())
+			return false, err
+		}
 		liveID, idErr := identity.ProbeRemoteIdentity(ctx, sess.Client)
 		if idErr != nil {
 			return false, fmt.Errorf("probe target identity before cleanup: %w", idErr)
 		}
-		if err := identity.VerifyLiveTargetIdentity(leaseObj.Status.Cluster.RemoteIdentity, liveID); err != nil {
+		if err := identity.VerifyLiveTargetIdentity(expected, liveID); err != nil {
 			lease.SetCondition(leaseObj, platformv1alpha1.ConditionCleanup, metav1.ConditionFalse,
 				platformv1alpha1.ReasonOwnershipMismatch, err.Error())
 			return false, err
@@ -761,6 +894,15 @@ func (r *EnvironmentLeaseReconciler) cleanupEnvironment(
 			platformv1alpha1.ReasonOwnershipMismatch, err.Error())
 		return false, err
 	}
+	if !resources.NamespaceUIDMatches(leaseObj.Status.NamespaceUID, string(ns.UID)) {
+		err := &identity.OwnershipMismatchError{
+			Message: fmt.Sprintf("%s: status.namespaceUID %q != live UID %q",
+				platformv1alpha1.ReasonNamespaceUIDMismatch, leaseObj.Status.NamespaceUID, ns.UID),
+		}
+		lease.SetCondition(leaseObj, platformv1alpha1.ConditionCleanup, metav1.ConditionFalse,
+			platformv1alpha1.ReasonNamespaceUIDMismatch, err.Error())
+		return false, err
+	}
 
 	if ns.DeletionTimestamp.IsZero() {
 		start := time.Now()
@@ -785,6 +927,12 @@ func (r *EnvironmentLeaseReconciler) ensureNamespace(
 		return r.ensureExistingNamespace(ctx, sess, leaseObj, leaseObj.Spec.Namespace.Name)
 	}
 
+	if recovered, err := r.findOwnedGeneratedNamespace(ctx, sess, leaseObj); err != nil {
+		return "", false, err
+	} else if recovered != "" {
+		return r.ensureExistingNamespace(ctx, sess, leaseObj, recovered)
+	}
+
 	remoteID := ""
 	if leaseObj.Status.Cluster != nil {
 		remoteID = leaseObj.Status.Cluster.RemoteIdentity
@@ -801,6 +949,32 @@ func (r *EnvironmentLeaseReconciler) ensureNamespace(
 			leaseObj.Spec.Namespace.GenerateName, err)
 	}
 	return ns.Name, true, nil
+}
+
+func (r *EnvironmentLeaseReconciler) findOwnedGeneratedNamespace(
+	ctx context.Context,
+	sess *remote.TargetSession,
+	leaseObj *platformv1alpha1.EnvironmentLease,
+) (string, error) {
+	var list corev1.NamespaceList
+	if err := sess.Client.List(ctx, &list, client.MatchingLabels{
+		platformv1alpha1.LabelManagedBy: platformv1alpha1.ManagedByValue,
+		platformv1alpha1.LabelLease:     leaseObj.Name,
+	}); err != nil {
+		return "", fmt.Errorf("list namespaces for lease %s: %w", leaseObj.Name, err)
+	}
+	matches := make([]string, 0, len(list.Items))
+	for i := range list.Items {
+		ns := &list.Items[i]
+		if resources.OwnedByLease(ns, leaseObj.Name, string(leaseObj.UID)) {
+			matches = append(matches, ns.Name)
+		}
+	}
+	if len(matches) == 0 {
+		return "", nil
+	}
+	sort.Strings(matches)
+	return matches[0], nil
 }
 
 func managedAnnotations(leaseObj *platformv1alpha1.EnvironmentLease, controlClusterID, remoteIdentity string) map[string]string {
@@ -848,6 +1022,11 @@ func (r *EnvironmentLeaseReconciler) ensureExistingNamespace(
 
 	if !existing.DeletionTimestamp.IsZero() {
 		return "", false, fmt.Errorf("namespace %s is terminating; waiting", name)
+	}
+
+	if !resources.NamespaceUIDMatches(leaseObj.Status.NamespaceUID, string(existing.UID)) {
+		return "", false, fmt.Errorf("%s: namespace %s UID %q != recorded %q",
+			platformv1alpha1.ReasonNamespaceUIDMismatch, name, existing.UID, leaseObj.Status.NamespaceUID)
 	}
 
 	if !resources.CanAdoptNamespace(existing, leaseObj.Name, string(leaseObj.UID)) {
@@ -1041,6 +1220,9 @@ func (r *EnvironmentLeaseReconciler) patchStatusIfChanged(
 		latest := &platformv1alpha1.EnvironmentLease{}
 		if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), latest); err != nil {
 			return err
+		}
+		if activityNewer(latest.Status.LastActivityAt, desired.LastActivityAt) {
+			return errStaleLeaseActivity
 		}
 		latest.Status = desired
 		if err := r.Status().Update(ctx, latest); err != nil {

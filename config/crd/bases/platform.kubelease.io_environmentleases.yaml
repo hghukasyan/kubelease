@@ -480,6 +480,12 @@ spec:
               namespace:
                 description: Namespace is the name of the managed Namespace.
                 type: string
+              namespaceUID:
+                description: |-
+                  NamespaceUID is the Kubernetes UID of the managed Namespace captured at
+                  provision time. Cleanup and adoption refuse to proceed if the live
+                  Namespace UID differs (same name, recreated object).
+                type: string
               observedGeneration:
                 description: ObservedGeneration is the most recent generation observed
                   by the controller.

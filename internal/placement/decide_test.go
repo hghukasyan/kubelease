@@ -227,6 +227,27 @@ func TestDecide_StickyNoMigration(t *testing.T) {
 	}
 }
 
+func TestDecide_StickyIgnoresMutatedClusterRef(t *testing.T) {
+	s := scheme(t)
+	east := readyTarget("east-a", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	west := readyTarget("west-b", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	hub := fake.NewClientBuilder().WithScheme(s).WithObjects(east, west).Build()
+	leaseObj := &platformv1alpha1.EnvironmentLease{
+		ObjectMeta: metav1.ObjectMeta{Name: "l", UID: "u"},
+		Spec: platformv1alpha1.EnvironmentLeaseSpec{
+			ClusterRef: &platformv1alpha1.LocalObjectReference{Name: "west-b"},
+		},
+		Status: platformv1alpha1.EnvironmentLeaseStatus{
+			Namespace: "preview-1",
+			Cluster:   &platformv1alpha1.ClusterStatus{Name: "east-a"},
+		},
+	}
+	d, err := Decide(t.Context(), hub, leaseObj, nil, Options{})
+	if err != nil || d.ClusterName != "east-a" {
+		t.Fatalf("expected sticky east-a after clusterRef mutation, got %+v err=%v", d, err)
+	}
+}
+
 func TestDecide_ReselectBeforeProvision(t *testing.T) {
 	s := scheme(t)
 	bad := readyTarget("dev-east", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
