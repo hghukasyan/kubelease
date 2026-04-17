@@ -87,6 +87,7 @@ kubectl kubelease list
 | ⏱ **Automatic expiration** | TTLs and hard maximum lifetimes (`maxTTL`) |
 | 🔄 **Renewable leases** | Extend without allowing forever-lived environments |
 | 💤 **Idle expiration** | Heartbeat via `kubectl kubelease touch`; expire unused sandboxes |
+| 🧊 **Hibernation** | Opt-in suspend/resume of idle environments without recreating them |
 | 🛡 **Self-healing** | Deleted/managed ResourceQuota, LimitRange, NetworkPolicy are reconciled |
 | 📋 **Policy controls** | Enforce TTL caps, quotas, NetworkPolicy, and placement rules |
 | 🌐 **Multi-cluster** | Place environments on registered `ClusterTarget` clusters |
@@ -181,6 +182,8 @@ kubectl kubelease list
 kubectl kubelease get demo
 kubectl kubelease extend demo --for 15m
 kubectl kubelease touch demo
+kubectl kubelease suspend demo
+kubectl kubelease resume demo
 kubectl kubelease expire demo
 kubectl kubelease cluster list
 ```

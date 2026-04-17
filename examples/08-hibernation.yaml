@@ -1,0 +1,20 @@
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLease
+metadata:
+  name: hibernate-demo
+spec:
+  ttl: 8h
+  maxTTL: 24h
+  namespace:
+    generateName: preview-
+  suspension:
+    idleAfter: 30m
+    resumeStrategy: Manual
+    desiredState: Active
+# Opt in a Deployment inside the managed Namespace:
+#   metadata.annotations:
+#     kubelease.io/suspend: "true"
+#
+# Then:
+#   kubectl kubelease suspend hibernate-demo
+#   kubectl kubelease resume hibernate-demo

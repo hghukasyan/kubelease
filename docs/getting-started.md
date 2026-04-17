@@ -58,6 +58,18 @@ kubectl kubelease extend demo --for 15m
 kubectl kubelease touch demo    # resets idle timer when idleTTL is set
 ```
 
+## Hibernate (opt-in)
+
+Annotate Deployments with `kubelease.io/suspend: "true"`, set `spec.suspension`,
+then:
+
+```bash
+kubectl kubelease suspend demo
+kubectl kubelease resume demo
+```
+
+See [hibernation](hibernation.md).
+
 ## Expire
 
 ```bash

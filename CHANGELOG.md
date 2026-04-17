@@ -12,6 +12,10 @@ for 1.0.
 
 ### Added
 
+- Opt-in hibernation and resume for EnvironmentLeases: suspend/resume CLI,
+  replica snapshots, HPA/GitOps safety checks, crash recovery, metrics, and
+  a Kind demo (`make demo-hibernation`). See `docs/hibernation.md` and
+  `docs/adr/0001-hibernation-and-resume.md`.
 - Public launch polish: README, branding, one-command `make demo`, docs IA,
   examples, issue/PR templates, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT,
   launch copy, and demo asset sources.

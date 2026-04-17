@@ -153,6 +153,58 @@ var (
 		Name: "kubelease_placement_failures_total",
 		Help: "Total placement decisions with no matching target",
 	})
+
+	// SuspendedEnvironments is the number of EnvironmentLeases currently Suspended.
+	SuspendedEnvironments = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "kubelease_suspended_environments",
+		Help: "Number of EnvironmentLeases currently in Suspended phase",
+	})
+
+	SuspensionsTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "kubelease_suspensions_total",
+		Help: "Total successful environment suspensions",
+	})
+
+	ResumesTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "kubelease_resumes_total",
+		Help: "Total successful environment resumes",
+	})
+
+	SuspensionFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "kubelease_suspension_failures_total",
+		Help: "Total failed or blocked suspension attempts",
+	})
+
+	ResumeFailuresTotal = prometheus.NewCounter(prometheus.CounterOpts{
+		Name: "kubelease_resume_failures_total",
+		Help: "Total failed resume attempts",
+	})
+
+	SuspensionDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "kubelease_suspension_duration_seconds",
+		Help:    "Latency from suspend start until the environment is Suspended",
+		Buckets: prometheus.DefBuckets,
+	})
+
+	ResumeDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
+		Name:    "kubelease_resume_duration_seconds",
+		Help:    "Latency from resume start until the environment is Active",
+		Buckets: prometheus.DefBuckets,
+	})
+
+	// EstimatedReleasedCPURequests is the sum of snapshotted CPU requests for
+	// currently Suspended environments. This is not financial savings.
+	EstimatedReleasedCPURequests = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "kubelease_suspension_estimated_released_cpu_requests",
+		Help: "Estimated CPU requests released by currently Suspended environments (cores). Not cost savings.",
+	})
+
+	// EstimatedReleasedMemoryRequestsBytes is the sum of snapshotted memory
+	// requests for currently Suspended environments. This is not financial savings.
+	EstimatedReleasedMemoryRequestsBytes = prometheus.NewGauge(prometheus.GaugeOpts{
+		Name: "kubelease_suspension_estimated_released_memory_requests_bytes",
+		Help: "Estimated memory requests released by currently Suspended environments (bytes). Not cost savings.",
+	})
 )
 
 func init() {
@@ -178,6 +230,15 @@ func init() {
 		ClusterAuthFailuresTotal,
 		PlacementAttemptsTotal,
 		PlacementFailuresTotal,
+		SuspendedEnvironments,
+		SuspensionsTotal,
+		ResumesTotal,
+		SuspensionFailuresTotal,
+		ResumeFailuresTotal,
+		SuspensionDuration,
+		ResumeDuration,
+		EstimatedReleasedCPURequests,
+		EstimatedReleasedMemoryRequestsBytes,
 	)
 }
 

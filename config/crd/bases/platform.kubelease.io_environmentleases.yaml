@@ -303,6 +303,94 @@ spec:
                   Renewable controls whether Spec.TTL may be increased to extend the lease.
                   Defaults to true when omitted (unless policy forces otherwise).
                 type: boolean
+              suspension:
+                description: |-
+                  Suspension is an opt-in hibernation policy. When omitted, the lease never
+                  suspends and existing Active/Expiring behavior is unchanged.
+                properties:
+                  desiredState:
+                    default: Active
+                    description: |-
+                      DesiredState is the requested hibernation state. Defaults to Active.
+                      kubectl kubelease suspend/resume patch this field.
+                    enum:
+                    - Active
+                    - Suspended
+                    type: string
+                  idleAfter:
+                    description: |-
+                      IdleAfter auto-suspends when lastActivityAt+idleAfter elapses.
+                      Independent of idleTTL: idleAfter hibernates; idleTTL expires.
+                      Must be greater than zero when set. Expiration still wins if idleTTL
+                      elapses first.
+                    type: string
+                  resumeAt:
+                    description: |-
+                      ResumeAt is set by kubectl kubelease resume. After an idle auto-suspend
+                      (desiredState stays Active), resume proceeds only when resumeAt is later
+                      than status.suspension.suspendedAt, unless resumeStrategy=OnActivity and
+                      lastActivityAt is later than suspendedAt.
+                    format: date-time
+                    type: string
+                  resumeStrategy:
+                    default: Manual
+                    description: ResumeStrategy defaults to Manual when unset.
+                    enum:
+                    - Manual
+                    - OnActivity
+                    type: string
+                  workloadSelector:
+                    description: |-
+                      WorkloadSelector optionally restricts eligible Deployments.
+                      Eligibility always also requires annotation kubelease.io/suspend=true.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+                x-kubernetes-validations:
+                - message: idleAfter must be greater than zero
+                  rule: '!has(self.idleAfter) || duration(self.idleAfter) > duration(''0s'')'
               ttl:
                 description: |-
                   TTL is the requested lifetime from CreatedAt.
@@ -500,10 +588,86 @@ spec:
                 - Provisioning
                 - Active
                 - Expiring
+                - Suspending
+                - Suspended
+                - Resuming
                 - Cleaning
                 - Expired
                 - Failed
                 type: string
+              suspension:
+                description: |-
+                  Suspension is observed hibernation state. Nil when the lease has never
+                  entered Suspending and has no retained replica snapshot.
+                properties:
+                  estimatedReleasedCPU:
+                    description: |-
+                      EstimatedReleasedCPU is the sum of snapshotted CPU requests.
+                      This is a Kubernetes request estimate, not financial savings.
+                    type: string
+                  estimatedReleasedMemory:
+                    description: EstimatedReleasedMemory is the sum of snapshotted
+                      memory requests.
+                    type: string
+                  message:
+                    description: Message explains a block, drift, or partial recovery.
+                    type: string
+                  startedAt:
+                    description: StartedAt is when the current suspend or resume operation
+                      began.
+                    format: date-time
+                    type: string
+                  suspendedAt:
+                    description: SuspendedAt is when the environment reached Suspended.
+                    format: date-time
+                    type: string
+                  trigger:
+                    description: Trigger records whether hibernation was explicit
+                      or idle-driven.
+                    enum:
+                    - DesiredState
+                    - IdleAfter
+                    type: string
+                  workloads:
+                    description: Workloads is the replica snapshot persisted before
+                      any scale-down.
+                    items:
+                      description: SuspendedWorkload records one opted-in Deployment
+                        captured before scale-down.
+                      properties:
+                        cpuRequest:
+                          description: |-
+                            CPURequest is the estimated CPU request released by scaling this
+                            Deployment to zero (quantity string, e.g. "250m"). Not a cost figure.
+                          type: string
+                        memoryRequest:
+                          description: MemoryRequest is the estimated memory request
+                            released (e.g. "512Mi").
+                          type: string
+                        name:
+                          description: Name is the Deployment name in the managed
+                            Namespace.
+                          type: string
+                        replicas:
+                          description: Replicas is the original spec.replicas value
+                            (defaulting nil to 1).
+                          format: int32
+                          type: integer
+                        uid:
+                          description: |-
+                            UID is the Deployment UID at snapshot time. Resume refuses to scale a
+                            replacement object that reused the same name.
+                          type: string
+                      required:
+                      - name
+                      - replicas
+                      - uid
+                      type: object
+                    type: array
+                    x-kubernetes-list-map-keys:
+                    - name
+                    x-kubernetes-list-type: map
+                type: object
               warningsDelivered:
                 description: |-
                   WarningsDelivered lists warning durations (canonical strings like "1h")

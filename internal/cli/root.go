@@ -58,6 +58,8 @@ Common commands:
   get      Show lease details
   extend   Renew TTL (when renewable)
   touch    Heartbeat for idle TTL
+  suspend  Hibernate opted-in Deployments
+  resume   Restore a hibernated environment
   expire   End a lease and clean up
   cluster  Inspect ClusterTargets
 `,
@@ -73,6 +75,8 @@ Common commands:
 	root.AddCommand(newClusterCommand(gf))
 	root.AddCommand(newExtendCommand(gf))
 	root.AddCommand(newTouchCommand(gf))
+	root.AddCommand(newSuspendCommand(gf))
+	root.AddCommand(newResumeCommand(gf))
 	root.AddCommand(newExpireCommand(gf))
 
 	return root

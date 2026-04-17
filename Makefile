@@ -63,11 +63,11 @@ test: manifests generate fmt vet setup-envtest ## Run unit + envtest suites.
 
 .PHONY: test-unit
 test-unit: ## Run unit tests only (no envtest).
-	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./api/... ./examples/ -count=1
+	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./api/... ./examples/ -count=1
 
 .PHONY: test-race
 test-race: ## Run unit tests with the race detector.
-	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./api/... ./examples/ -count=1
+	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./api/... ./examples/ -count=1
 
 .PHONY: test-integration
 test-integration: manifests generate setup-envtest ## Run envtest controller tests.
@@ -129,6 +129,11 @@ demo: ## One-command Kind demo (create cluster, install, sample lease)
 demo-clean: ## Delete the Kind cluster created by make demo
 	chmod +x hack/demo-clean.sh 2>/dev/null || true
 	./hack/demo-clean.sh
+
+.PHONY: demo-hibernation
+demo-hibernation: ## Kind demo: suspend, controller restart, resume, expiration
+	chmod +x hack/demo/hibernation.sh
+	./hack/demo/hibernation.sh
 
 ##@ Build
 

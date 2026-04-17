@@ -105,6 +105,10 @@ func (r *EnvironmentLeaseReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=secrets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
+// +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;update;patch
+// +kubebuilder:rbac:groups=apps,resources=statefulsets;daemonsets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=batch,resources=jobs;cronjobs,verbs=get;list;watch
+// +kubebuilder:rbac:groups=autoscaling,resources=horizontalpodautoscalers,verbs=get;list;watch
 
 // Reconcile converges cluster state toward the EnvironmentLease desired state.
 func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -229,6 +233,7 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	if err != nil {
 		return ctrl.Result{}, err
 	}
+	r.refreshLeaseGauges(ctx)
 	log.V(1).Info("reconcile complete", "phase", leaseObj.Status.Phase, "requeueAfter", result.RequeueAfter)
 	return result, nil
 }
@@ -339,8 +344,27 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		return ctrl.Result{}, err
 	}
 
-	// Emit pending expiration warnings (persisted in status.warningsDelivered).
+	return r.completeActiveReconcile(ctx, sess, leaseObj, previousPhase, resolved, nsName, wasReady)
+}
+
+func (r *EnvironmentLeaseReconciler) completeActiveReconcile(
+	ctx context.Context,
+	sess *remote.TargetSession,
+	leaseObj *platformv1alpha1.EnvironmentLease,
+	previousPhase platformv1alpha1.LeasePhase,
+	resolved policy.Resolved,
+	nsName string,
+	wasReady bool,
+) (ctrl.Result, error) {
 	r.emitWarnings(ctx, leaseObj)
+
+	handled, hibernateResult, hibernateErr := r.reconcileHibernation(ctx, sess, leaseObj, previousPhase, resolved.IdleTTL)
+	if handled {
+		return hibernateResult, hibernateErr
+	}
+	if hibernateErr != nil {
+		return ctrl.Result{}, hibernateErr
+	}
 
 	expiring := lease.IsExpiringWindow(leaseObj, r.now())
 	lease.MarkReady(leaseObj, expiring)
@@ -348,7 +372,8 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		platformv1alpha1.ReasonEnvironmentReady, fmt.Sprintf("Using cluster %s", sess.Name))
 
 	if !wasReady && previousPhase != platformv1alpha1.LeasePhaseActive &&
-		previousPhase != platformv1alpha1.LeasePhaseExpiring {
+		previousPhase != platformv1alpha1.LeasePhaseExpiring &&
+		!lease.IsHibernatingPhase(previousPhase) {
 		metrics.LeasesCreatedTotal.Inc()
 		if r.Recorder != nil {
 			r.Recorder.Eventf(leaseObj, corev1.EventTypeNormal, eventEnvironmentReady,
@@ -356,12 +381,19 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		}
 	}
 
+	return r.activeRequeue(leaseObj, sess), nil
+}
+
+func (r *EnvironmentLeaseReconciler) activeRequeue(
+	leaseObj *platformv1alpha1.EnvironmentLease,
+	sess *remote.TargetSession,
+) ctrl.Result {
 	deadline := lease.EffectiveDeadline(leaseObj)
 	if deadline == nil {
 		if !sess.Local {
-			return ctrl.Result{RequeueAfter: remoteDriftRequeue}, nil
+			return ctrl.Result{RequeueAfter: remoteDriftRequeue}
 		}
-		return ctrl.Result{}, nil
+		return ctrl.Result{}
 	}
 	until := lease.NextReconcileAfter(
 		r.now(),
@@ -369,10 +401,13 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		lease.WarningDurations(leaseObj.Spec.Warnings),
 		leaseObj.Status.WarningsDelivered,
 	)
+	if idleWait := lease.HibernationRequeueAfter(leaseObj, r.now()); idleWait > 0 && (until == 0 || idleWait < until) {
+		until = idleWait
+	}
 	if !sess.Local && (until == 0 || until > remoteDriftRequeue) {
 		until = remoteDriftRequeue
 	}
-	return ctrl.Result{RequeueAfter: until}, nil
+	return ctrl.Result{RequeueAfter: until}
 }
 
 func (r *EnvironmentLeaseReconciler) resolveTargetSessionForProvision(
