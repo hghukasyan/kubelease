@@ -11,5 +11,6 @@ Small, runnable manifests. Prefer `kubectl apply --dry-run=client -f` first.
 | [05-multicluster.yaml](05-multicluster.yaml) | Placement selector |
 | [06-github-preview.yaml](06-github-preview.yaml) | PR-shaped lease |
 | [07-notifications.yaml](07-notifications.yaml) | Honest note — outbound notifications are roadmap |
+| [08-hibernation.yaml](08-hibernation.yaml) | Opt-in suspend/resume |
 
 Also see [`config/samples/`](../config/samples/).

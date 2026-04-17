@@ -52,7 +52,9 @@ Never label by `lease_name`, `namespace`, `repo`, `user`, or PR number.
 ## Important Events
 
 `EnvironmentProvisioned`, `LeaseRenewed`, `LeaseExpiring`, `LeaseExpired`,
-`LeaseIdleExpired`, `SourceClosed`, `CleanupFailed` (plus cleanup started/completed).
+`LeaseIdleExpired`, `SourceClosed`, `CleanupFailed` (plus cleanup started/completed),
+`LeaseSuspending`, `LeaseSuspended`, `LeaseResuming`, `LeaseResumed`,
+`LeaseSuspendBlocked`.
 
 ## Probes
 

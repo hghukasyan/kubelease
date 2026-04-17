@@ -31,7 +31,7 @@ KubeLease Controller
 | `ClusterTarget` CR | Remote cluster registration; credentials via Secret only |
 | Controller | Provision/reconcile/cleanup on local or remote client |
 | Integration service (`kubelease-webhook`) | Authenticated create/expire/touch; GitHub PR lifecycle |
-| CLI (`kubectl kubelease`) | Operator UX for create/list/extend/touch/expire |
+| CLI (`kubectl kubelease`) | Operator UX for create/list/extend/touch/suspend/resume/expire |
 
 Omit `spec.clusterRef` to keep single-cluster behavior (local). See [multicluster.md](multicluster.md).
 

@@ -44,11 +44,17 @@ const (
 	// after confirming remote cleanup is impossible or intentionally abandoned.
 	// Value must be exactly "true". This is deliberately awkward.
 	AnnotationForceCleanupAcknowledged = "kubelease.io/force-cleanup-acknowledged"
+
+	// AnnotationSuspendOptIn marks a Deployment as eligible for hibernation.
+	// Value must be exactly "true". Unannotated workloads are never scaled.
+	AnnotationSuspendOptIn = "kubelease.io/suspend"
+	// AnnotationSuspendOptInValue is the required value of AnnotationSuspendOptIn.
+	AnnotationSuspendOptInValue = "true"
 )
 
 // LeasePhase is a high-level lifecycle summary. Conditions are authoritative
 // for machine-readable health.
-// +kubebuilder:validation:Enum=Pending;Provisioning;Active;Expiring;Cleaning;Expired;Failed
+// +kubebuilder:validation:Enum=Pending;Provisioning;Active;Expiring;Suspending;Suspended;Resuming;Cleaning;Expired;Failed
 type LeasePhase string
 
 const (
@@ -56,6 +62,9 @@ const (
 	LeasePhaseProvisioning LeasePhase = "Provisioning"
 	LeasePhaseActive       LeasePhase = "Active"
 	LeasePhaseExpiring     LeasePhase = "Expiring"
+	LeasePhaseSuspending   LeasePhase = "Suspending"
+	LeasePhaseSuspended    LeasePhase = "Suspended"
+	LeasePhaseResuming     LeasePhase = "Resuming"
 	LeasePhaseCleaning     LeasePhase = "Cleaning"
 	LeasePhaseExpired      LeasePhase = "Expired"
 	LeasePhaseFailed       LeasePhase = "Failed"
@@ -68,6 +77,7 @@ const (
 	ConditionCleanup            = "Cleanup"
 	ConditionDegraded           = "Degraded"
 	ConditionTargetClusterReady = "TargetClusterReady"
+	ConditionSuspended          = "Suspended"
 )
 
 // Condition reasons.
@@ -97,6 +107,20 @@ const (
 	ReasonPlacementPending            = "PlacementPending"
 	ReasonOwnershipMismatch           = "OwnershipMismatch"
 	ReasonTargetIdentityMismatch      = "TargetIdentityMismatch"
+	ReasonSuspensionDisabled          = "SuspensionDisabled"
+	ReasonSuspensionRequested         = "SuspensionRequested"
+	ReasonSuspending                  = "Suspending"
+	ReasonEnvironmentSuspended        = "EnvironmentSuspended"
+	ReasonResuming                    = "Resuming"
+	ReasonEnvironmentResumed          = "EnvironmentResumed"
+	ReasonSuspensionBlocked           = "SuspensionBlocked"
+	ReasonSuspensionFailed            = "SuspensionFailed"
+	ReasonResumeFailed                = "ResumeFailed"
+	ReasonSuspensionDrift             = "SuspensionDrift"
+	ReasonWorkloadUIDMismatch         = "WorkloadUIDMismatch"
+	ReasonWorkloadMissing             = "WorkloadMissing"
+	ReasonNoEligibleWorkloads         = "NoEligibleWorkloads"
+	ReasonIdleSuspend                 = "IdleSuspend"
 )
 
 // CleanupMode controls finalizer behavior when remote cleanup cannot complete.
@@ -337,6 +361,96 @@ type EnvironmentLeaseSpec struct {
 	// NetworkPolicy configures NetworkPolicy resources for the environment.
 	// +optional
 	NetworkPolicy *NetworkPolicySpec `json:"networkPolicy,omitempty"`
+
+	// Suspension is an opt-in hibernation policy. When omitted, the lease never
+	// suspends and existing Active/Expiring behavior is unchanged.
+	// +optional
+	Suspension *SuspensionPolicy `json:"suspension,omitempty"`
+}
+
+// ResumeStrategy controls how a Suspended environment returns to Active.
+// +kubebuilder:validation:Enum=Manual;OnActivity
+type ResumeStrategy string
+
+const (
+	// ResumeStrategyManual requires an explicit resume (CLI or spec.desiredState=Active).
+	ResumeStrategyManual ResumeStrategy = "Manual"
+	// ResumeStrategyOnActivity resumes when lastActivityAt is refreshed (touch).
+	ResumeStrategyOnActivity ResumeStrategy = "OnActivity"
+)
+
+// SuspensionDesiredState is the requested hibernation state.
+// +kubebuilder:validation:Enum=Active;Suspended
+type SuspensionDesiredState string
+
+const (
+	// SuspensionDesiredActive requests a running environment.
+	SuspensionDesiredActive SuspensionDesiredState = "Active"
+	// SuspensionDesiredSuspended requests hibernation.
+	SuspensionDesiredSuspended SuspensionDesiredState = "Suspended"
+)
+
+// SuspensionPolicy configures opt-in hibernation for an EnvironmentLease.
+// +kubebuilder:validation:XValidation:rule="!has(self.idleAfter) || duration(self.idleAfter) > duration('0s')",message="idleAfter must be greater than zero"
+type SuspensionPolicy struct {
+	// IdleAfter auto-suspends when lastActivityAt+idleAfter elapses.
+	// Independent of idleTTL: idleAfter hibernates; idleTTL expires.
+	// Must be greater than zero when set. Expiration still wins if idleTTL
+	// elapses first.
+	// +optional
+	IdleAfter *metav1.Duration `json:"idleAfter,omitempty"`
+
+	// ResumeStrategy defaults to Manual when unset.
+	// +optional
+	// +kubebuilder:default=Manual
+	ResumeStrategy ResumeStrategy `json:"resumeStrategy,omitempty"`
+
+	// DesiredState is the requested hibernation state. Defaults to Active.
+	// kubectl kubelease suspend/resume patch this field.
+	// +optional
+	// +kubebuilder:default=Active
+	DesiredState SuspensionDesiredState `json:"desiredState,omitempty"`
+
+	// ResumeAt is set by kubectl kubelease resume. After an idle auto-suspend
+	// (desiredState stays Active), resume proceeds only when resumeAt is later
+	// than status.suspension.suspendedAt, unless resumeStrategy=OnActivity and
+	// lastActivityAt is later than suspendedAt.
+	// +optional
+	ResumeAt *metav1.Time `json:"resumeAt,omitempty"`
+
+	// WorkloadSelector optionally restricts eligible Deployments.
+	// Eligibility always also requires annotation kubelease.io/suspend=true.
+	// +optional
+	WorkloadSelector *metav1.LabelSelector `json:"workloadSelector,omitempty"`
+}
+
+// SuspensionEnabled reports whether the lease opted into hibernation.
+func (s EnvironmentLeaseSpec) SuspensionEnabled() bool {
+	return s.Suspension != nil
+}
+
+// EffectiveResumeStrategy returns the resume strategy, defaulting to Manual.
+func (p *SuspensionPolicy) EffectiveResumeStrategy() ResumeStrategy {
+	if p == nil || p.ResumeStrategy == "" {
+		return ResumeStrategyManual
+	}
+	return p.ResumeStrategy
+}
+
+// EffectiveDesiredState returns the desired hibernation state, defaulting to Active.
+func (p *SuspensionPolicy) EffectiveDesiredState() SuspensionDesiredState {
+	if p == nil || p.DesiredState == "" {
+		return SuspensionDesiredActive
+	}
+	return p.DesiredState
+}
+
+// IdleAfterDuration returns idleAfter, or zero when unset.
+func (p *SuspensionPolicy) IdleAfterDuration() time.Duration {
+	if p == nil || p.IdleAfter == nil {
+		return 0
+	}
+	return p.IdleAfter.Duration
 }
 
 // IsRenewable returns whether the lease may be extended. Default true.
@@ -429,6 +543,78 @@ type EnvironmentLeaseStatus struct {
 	// +listMapKey=type
 	// +optional
 	Conditions []metav1.Condition `json:"conditions,omitempty"`
+
+	// Suspension is observed hibernation state. Nil when the lease has never
+	// entered Suspending and has no retained replica snapshot.
+	// +optional
+	Suspension *SuspensionStatus `json:"suspension,omitempty"`
+}
+
+// SuspendedWorkload records one opted-in Deployment captured before scale-down.
+type SuspendedWorkload struct {
+	// Name is the Deployment name in the managed Namespace.
+	Name string `json:"name"`
+
+	// UID is the Deployment UID at snapshot time. Resume refuses to scale a
+	// replacement object that reused the same name.
+	UID string `json:"uid"`
+
+	// Replicas is the original spec.replicas value (defaulting nil to 1).
+	Replicas int32 `json:"replicas"`
+
+	// CPURequest is the estimated CPU request released by scaling this
+	// Deployment to zero (quantity string, e.g. "250m"). Not a cost figure.
+	// +optional
+	CPURequest string `json:"cpuRequest,omitempty"`
+
+	// MemoryRequest is the estimated memory request released (e.g. "512Mi").
+	// +optional
+	MemoryRequest string `json:"memoryRequest,omitempty"`
+}
+
+// SuspensionTrigger records why the environment was suspended.
+// +kubebuilder:validation:Enum=DesiredState;IdleAfter
+type SuspensionTrigger string
+
+const (
+	// SuspensionTriggerDesiredState means spec.suspension.desiredState=Suspended.
+	SuspensionTriggerDesiredState SuspensionTrigger = "DesiredState"
+	// SuspensionTriggerIdleAfter means lastActivityAt+idleAfter elapsed.
+	SuspensionTriggerIdleAfter SuspensionTrigger = "IdleAfter"
+)
+
+// SuspensionStatus is durable hibernation progress used for crash recovery.
+type SuspensionStatus struct {
+	// StartedAt is when the current suspend or resume operation began.
+	// +optional
+	StartedAt *metav1.Time `json:"startedAt,omitempty"`
+
+	// SuspendedAt is when the environment reached Suspended.
+	// +optional
+	SuspendedAt *metav1.Time `json:"suspendedAt,omitempty"`
+
+	// Trigger records whether hibernation was explicit or idle-driven.
+	// +optional
+	Trigger SuspensionTrigger `json:"trigger,omitempty"`
+
+	// Workloads is the replica snapshot persisted before any scale-down.
+	// +optional
+	// +listType=map
+	// +listMapKey=name
+	Workloads []SuspendedWorkload `json:"workloads,omitempty"`
+
+	// EstimatedReleasedCPU is the sum of snapshotted CPU requests.
+	// This is a Kubernetes request estimate, not financial savings.
+	// +optional
+	EstimatedReleasedCPU string `json:"estimatedReleasedCPU,omitempty"`
+
+	// EstimatedReleasedMemory is the sum of snapshotted memory requests.
+	// +optional
+	EstimatedReleasedMemory string `json:"estimatedReleasedMemory,omitempty"`
+
+	// Message explains a block, drift, or partial recovery.
+	// +optional
+	Message string `json:"message,omitempty"`
 }
 
 // EffectiveLeaseSpec records the resolved lease parameters after policy application.

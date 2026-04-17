@@ -24,7 +24,10 @@ Typical progression:
 
 ```text
 Pending → Provisioning → Active → Expiring → Cleaning → Expired
+                              ↘ Suspending → Suspended → Resuming ↗
 ```
+
+Hibernation is opt-in. See [hibernation](hibernation.md).
 
 `Failed` / degraded Conditions surface placement, identity, ownership, or
 remote outage problems. See [troubleshooting](troubleshooting.md).

@@ -26,6 +26,7 @@ as a static stand-in with the same story.
 | Path | Purpose |
 |---|---|
 | [`../../hack/demo.sh`](../../hack/demo.sh) | One-command Kind demo (`make demo`) |
+| [`../../hack/demo/hibernation.sh`](../../hack/demo/hibernation.sh) | Kind hibernation demo (`make demo-hibernation`) |
 | [`../../hack/demo/`](../../hack/demo/) | Scenario scripts for recordings |
 | [`video-script.md`](video-script.md) | 45–90s video outline |
 

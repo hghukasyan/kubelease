@@ -30,6 +30,7 @@ spec:
 | `quota` / `limits` / `networkPolicy` | Managed Namespace constraints |
 | `clusterRef` | Pin to one `ClusterTarget` |
 | `placement.selector` | Soft placement among Ready targets (XOR `clusterRef`) |
+| `suspension` | Opt-in hibernation (`idleAfter`, resume strategy, desired state, workload selector) |
 
 ## Status highlights
 
@@ -43,4 +44,4 @@ spec:
 
 Samples: [`config/samples/`](../config/samples/) · [`examples/`](../examples/)
 
-Related: [policies](policies.md) · [idle expiration](idle-expiration.md) · [multicluster](multicluster.md)
+Related: [policies](policies.md) · [idle expiration](idle-expiration.md) · [hibernation](hibernation.md) · [multicluster](multicluster.md)

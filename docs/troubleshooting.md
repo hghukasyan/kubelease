@@ -107,6 +107,22 @@ Inbound source webhooks: check webhook logs and HMAC/token configuration.
 **Resolution:** restore correct credentials; if identity drifted intentionally,
 follow the documented acknowledgement path.
 
+## Suspension blocked
+
+**Symptom:** `kubectl kubelease suspend` leaves the lease Active;
+Condition `Suspended=False` with reason `SuspensionBlocked` or
+`NoEligibleWorkloads`.
+
+**Inspect:**
+
+```bash
+kubectl describe environmentlease <name>
+kubectl -n <namespace> get deploy,hpa
+```
+
+**Resolution:** annotate only Deployments (`kubelease.io/suspend: "true"`);
+remove HPA/GitOps ownership of replica counts; do not annotate StatefulSets.
+
 ## Empty CLI list
 
 ```text

@@ -41,6 +41,30 @@ func ValidateSpec(leaseObj *platformv1alpha1.EnvironmentLease) error {
 	if leaseObj.Spec.ClusterRef != nil && leaseObj.Spec.ClusterRef.Name != "" && leaseObj.Spec.Placement != nil {
 		return fmt.Errorf("clusterRef and placement are mutually exclusive")
 	}
+	if err := ValidateSuspension(leaseObj.Spec.Suspension); err != nil {
+		return err
+	}
+	return nil
+}
+
+// ValidateSuspension checks hibernation policy fields beyond CRD schema.
+func ValidateSuspension(p *platformv1alpha1.SuspensionPolicy) error {
+	if p == nil {
+		return nil
+	}
+	if p.IdleAfter != nil && p.IdleAfter.Duration <= 0 {
+		return fmt.Errorf("suspension.idleAfter must be greater than zero, got %s", p.IdleAfter.Duration)
+	}
+	switch p.ResumeStrategy {
+	case "", platformv1alpha1.ResumeStrategyManual, platformv1alpha1.ResumeStrategyOnActivity:
+	default:
+		return fmt.Errorf("suspension.resumeStrategy must be Manual or OnActivity, got %q", p.ResumeStrategy)
+	}
+	switch p.DesiredState {
+	case "", platformv1alpha1.SuspensionDesiredActive, platformv1alpha1.SuspensionDesiredSuspended:
+	default:
+		return fmt.Errorf("suspension.desiredState must be Active or Suspended, got %q", p.DesiredState)
+	}
 	return nil
 }
 

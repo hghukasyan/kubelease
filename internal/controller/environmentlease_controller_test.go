@@ -67,7 +67,7 @@ var _ = Describe("EnvironmentLease Controller", func() {
 		reconciler = &EnvironmentLeaseReconciler{
 			Client:   k8sClient,
 			Scheme:   k8sClient.Scheme(),
-			Recorder: record.NewFakeRecorder(64),
+			Recorder: record.NewFakeRecorder(1024),
 			Clock:    lease.FixedClock{T: clockTime},
 		}
 	})

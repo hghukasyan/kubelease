@@ -86,6 +86,16 @@ func runGet(ctx context.Context, c client.Client, gf *GlobalFlags, name string) 
 	if leaseObj.Status.ExpirationReason != "" {
 		fmt.Printf("Expiration reason:  %s\n", leaseObj.Status.ExpirationReason)
 	}
+	if leaseObj.Spec.Suspension != nil {
+		fmt.Printf("Suspend desired:    %s\n", leaseObj.Spec.Suspension.EffectiveDesiredState())
+		fmt.Printf("Resume strategy:    %s\n", leaseObj.Spec.Suspension.EffectiveResumeStrategy())
+	}
+	if leaseObj.Status.Suspension != nil && leaseObj.Status.Suspension.EstimatedReleasedCPU != "" {
+		fmt.Printf("Released CPU req:   %s (estimate, not savings)\n", leaseObj.Status.Suspension.EstimatedReleasedCPU)
+	}
+	if leaseObj.Status.Suspension != nil && leaseObj.Status.Suspension.EstimatedReleasedMemory != "" {
+		fmt.Printf("Released mem req:   %s (estimate, not savings)\n", leaseObj.Status.Suspension.EstimatedReleasedMemory)
+	}
 	if leaseObj.Status.MaximumExpiresAt != nil {
 		fmt.Printf("Maximum expiration: in %s\n", formatDuration(leaseObj.Status.MaximumExpiresAt.Sub(now)))
 	}

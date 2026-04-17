@@ -49,7 +49,37 @@ func StatusEqual(a, b platformv1alpha1.EnvironmentLeaseStatus) bool {
 	if !effectiveEqual(a.Effective, b.Effective) {
 		return false
 	}
+	if !suspensionStatusEqual(a.Suspension, b.Suspension) {
+		return false
+	}
 	return conditionsEqual(a.Conditions, b.Conditions)
+}
+
+func suspensionStatusEqual(a, b *platformv1alpha1.SuspensionStatus) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.EstimatedReleasedCPU != b.EstimatedReleasedCPU ||
+		a.EstimatedReleasedMemory != b.EstimatedReleasedMemory ||
+		a.Message != b.Message ||
+		a.Trigger != b.Trigger {
+		return false
+	}
+	if !timePtrEqual(a.StartedAt, b.StartedAt) || !timePtrEqual(a.SuspendedAt, b.SuspendedAt) {
+		return false
+	}
+	if len(a.Workloads) != len(b.Workloads) {
+		return false
+	}
+	for i := range a.Workloads {
+		if a.Workloads[i] != b.Workloads[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func clusterStatusEqual(a, b *platformv1alpha1.ClusterStatus) bool {
@@ -173,6 +203,9 @@ func DeepCopyStatus(s platformv1alpha1.EnvironmentLeaseStatus) platformv1alpha1.
 	if s.Conditions != nil {
 		out.Conditions = make([]metav1.Condition, len(s.Conditions))
 		copy(out.Conditions, s.Conditions)
+	}
+	if s.Suspension != nil {
+		out.Suspension = s.Suspension.DeepCopy()
 	}
 	return out
 }

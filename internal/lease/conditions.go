@@ -72,6 +72,50 @@ func MarkReady(leaseObj *platformv1alpha1.EnvironmentLease, expiring bool) {
 		platformv1alpha1.ReasonEnvironmentReady, "Not cleaning")
 	SetCondition(leaseObj, platformv1alpha1.ConditionDegraded, metav1.ConditionFalse,
 		platformv1alpha1.ReasonEnvironmentReady, "Healthy")
+	SetCondition(leaseObj, platformv1alpha1.ConditionSuspended, metav1.ConditionFalse,
+		platformv1alpha1.ReasonEnvironmentReady, "Environment is running")
+}
+
+// MarkSuspending records that replica scale-down is in progress.
+func MarkSuspending(leaseObj *platformv1alpha1.EnvironmentLease, message string) {
+	leaseObj.Status.Phase = platformv1alpha1.LeasePhaseSuspending
+	SetCondition(leaseObj, platformv1alpha1.ConditionReady, metav1.ConditionTrue,
+		platformv1alpha1.ReasonSuspending, "Environment remains provisioned while workloads suspend")
+	SetCondition(leaseObj, platformv1alpha1.ConditionSuspended, metav1.ConditionFalse,
+		platformv1alpha1.ReasonSuspending, message)
+}
+
+// MarkSuspended records a hibernated environment. Durable state is preserved.
+func MarkSuspended(leaseObj *platformv1alpha1.EnvironmentLease, expiring bool, message string) {
+	leaseObj.Status.Phase = platformv1alpha1.LeasePhaseSuspended
+	if expiring {
+		SetCondition(leaseObj, platformv1alpha1.ConditionExpiring, metav1.ConditionTrue,
+			platformv1alpha1.ReasonLeaseExpiring, "Lease is approaching expiration")
+	} else {
+		SetCondition(leaseObj, platformv1alpha1.ConditionExpiring, metav1.ConditionFalse,
+			platformv1alpha1.ReasonEnvironmentSuspended, "Lease is not in warning window")
+	}
+	SetCondition(leaseObj, platformv1alpha1.ConditionReady, metav1.ConditionTrue,
+		platformv1alpha1.ReasonEnvironmentSuspended, "Environment is hibernated; Namespace and durable state are preserved")
+	SetCondition(leaseObj, platformv1alpha1.ConditionSuspended, metav1.ConditionTrue,
+		platformv1alpha1.ReasonEnvironmentSuspended, message)
+	SetCondition(leaseObj, platformv1alpha1.ConditionCleanup, metav1.ConditionFalse,
+		platformv1alpha1.ReasonEnvironmentSuspended, "Not cleaning")
+}
+
+// MarkResuming records replica restoration in progress.
+func MarkResuming(leaseObj *platformv1alpha1.EnvironmentLease, message string) {
+	leaseObj.Status.Phase = platformv1alpha1.LeasePhaseResuming
+	SetCondition(leaseObj, platformv1alpha1.ConditionReady, metav1.ConditionTrue,
+		platformv1alpha1.ReasonResuming, "Environment remains provisioned while workloads resume")
+	SetCondition(leaseObj, platformv1alpha1.ConditionSuspended, metav1.ConditionFalse,
+		platformv1alpha1.ReasonResuming, message)
+}
+
+// MarkSuspensionBlocked keeps the environment running and explains why suspend stopped.
+func MarkSuspensionBlocked(leaseObj *platformv1alpha1.EnvironmentLease, reason, message string) {
+	SetCondition(leaseObj, platformv1alpha1.ConditionSuspended, metav1.ConditionFalse, reason, message)
+	SetCondition(leaseObj, platformv1alpha1.ConditionDegraded, metav1.ConditionTrue, reason, message)
 }
 
 // MarkPending sets Pending phase while waiting for a matching ClusterTarget.
