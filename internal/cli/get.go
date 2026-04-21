@@ -55,6 +55,13 @@ func runGet(ctx context.Context, c client.Client, gf *GlobalFlags, name string) 
 
 	now := time.Now()
 	fmt.Printf("Name:               %s\n", leaseObj.Name)
+	if leaseObj.Spec.TemplateRef != nil && leaseObj.Spec.TemplateRef.Name != "" {
+		fmt.Printf("Template:           %s\n", leaseObj.Spec.TemplateRef.Name)
+	}
+	if leaseObj.Status.ResolvedTemplate != nil {
+		fmt.Printf("Template UID:       %s\n", leaseObj.Status.ResolvedTemplate.TemplateUID)
+		fmt.Printf("Config hash:        %s\n", leaseObj.Status.ResolvedTemplate.ConfigHash)
+	}
 	fmt.Printf("Namespace:          %s\n", leaseObj.Status.Namespace)
 	if leaseObj.Status.Cluster != nil && leaseObj.Status.Cluster.Name != "" {
 		fmt.Printf("Cluster:            %s\n", leaseObj.Status.Cluster.Name)
