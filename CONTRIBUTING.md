@@ -70,6 +70,7 @@ regenerate with Make.
 | `make test` | Unit + envtest |
 | `make test-smoke` / `make demo` | Kind path |
 | `./hack/kind-multicluster-e2e.sh` | Multi-cluster (manual / optional) |
+| `./hack/kind-template-e2e.sh` | Isolated Kind template resolution E2E |
 
 ## Commit style
 
