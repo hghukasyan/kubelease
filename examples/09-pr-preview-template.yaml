@@ -1,0 +1,64 @@
+# Pull request preview environments from an approved template.
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLeasePolicy
+metadata:
+  name: preview-default
+spec:
+  ttl:
+    default: 8h
+    maximum: 72h
+  networkPolicy:
+    defaultDenyRequired: true
+  quota:
+    maxCPU: "4"
+    maxMemory: 8Gi
+---
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentTemplate
+metadata:
+  name: backend-preview
+spec:
+  ttl: 8h
+  maxTTL: 72h
+  idleTTL: 2h
+  renewable: true
+  policyRef:
+    name: preview-default
+  namespace:
+    generateName: preview-
+    labels:
+      environment: preview
+      app.kubernetes.io/part-of: payments
+  quota:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "4"
+      memory: 8Gi
+  limits:
+    default:
+      cpu: 500m
+      memory: 512Mi
+    defaultRequest:
+      cpu: 100m
+      memory: 128Mi
+  networkPolicy:
+    defaultDeny: true
+  allowedOverrides:
+    - ttl
+    - maxTTL
+    - owner
+    - namespace.name
+---
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLease
+metadata:
+  name: payment-pr-123
+spec:
+  templateRef:
+    name: backend-preview
+  ttl: 4h
+  owner:
+    name: hayk
+    team: payments

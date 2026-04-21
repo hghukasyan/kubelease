@@ -14,8 +14,8 @@ kubectl get environmentlease <name> -o yaml
 kubectl -n kubelease-system logs deploy/kubelease-controller-manager
 ```
 
-**Likely causes:** controller not running; policy rejection; no matching
-ClusterTarget; remote API unreachable.
+**Likely causes:** controller not running; policy rejection; missing or invalid
+template; no matching ClusterTarget; remote API unreachable.
 
 **Resolution:** fix Condition message (policy limits, placement selector,
 ClusterTarget Ready), ensure CRDs and RBAC are installed.

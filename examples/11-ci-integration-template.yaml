@@ -1,0 +1,35 @@
+# Short-lived CI integration environments. TTL is intentionally tight.
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentTemplate
+metadata:
+  name: ci-integration
+spec:
+  ttl: 1h
+  maxTTL: 2h
+  renewable: false
+  namespace:
+    generateName: ci-
+    labels:
+      environment: ci
+  quota:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+  networkPolicy:
+    defaultDeny: true
+  allowedOverrides:
+    - owner
+    - namespace.name
+---
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLease
+metadata:
+  name: payments-ci-4821
+spec:
+  templateRef:
+    name: ci-integration
+  owner:
+    team: ci

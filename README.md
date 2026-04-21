@@ -77,6 +77,7 @@ Or create a lease against an already-installed controller:
 ```bash
 make cli && export PATH="$PWD/bin:$PATH"
 kubectl kubelease create demo --ttl 30m --max-ttl 2h
+kubectl kubelease create payment-pr-123 --template backend-preview --ttl 4h
 kubectl kubelease list
 ```
 
@@ -90,6 +91,7 @@ kubectl kubelease list
 | 🧊 **Hibernation** | Opt-in suspend/resume of idle environments without recreating them |
 | 🛡 **Self-healing** | Deleted/managed ResourceQuota, LimitRange, NetworkPolicy are reconciled |
 | 📋 **Policy controls** | Enforce TTL caps, quotas, NetworkPolicy, and placement rules |
+| 🧱 **Environment templates** | Approved blueprints instantiated by developers and CI |
 | 🌐 **Multi-cluster** | Place environments on registered `ClusterTarget` clusters |
 | 🐙 **GitHub integration** | Create/expire leases from pull request lifecycle events |
 | 📊 **Observable** | Prometheus metrics, Kubernetes Events, structured status Conditions |
@@ -186,6 +188,7 @@ kubectl kubelease suspend demo
 kubectl kubelease resume demo
 kubectl kubelease expire demo
 kubectl kubelease cluster list
+kubectl kubelease template list
 ```
 
 Install from source:
@@ -274,6 +277,7 @@ Details: [docs/installation.md](docs/installation.md).
 | [Concepts](docs/concepts.md) | Leases, policies, phases |
 | [EnvironmentLease](docs/environment-lease.md) | API overview |
 | [Policies](docs/policies.md) | Platform guards |
+| [Environment templates](docs/environment-templates.md) | Reusable blueprints and resolution |
 | [Multi-cluster](docs/multicluster.md) | ClusterTarget + placement |
 | [GitHub](docs/github-integration.md) | PR webhooks |
 | [Webhooks](docs/webhook-integration.md) | Generic HTTP source |

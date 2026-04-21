@@ -1,0 +1,34 @@
+# Resource-constrained environments. Quota and LimitRange are template-owned.
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentTemplate
+metadata:
+  name: constrained-preview
+spec:
+  ttl: 4h
+  maxTTL: 8h
+  renewable: false
+  namespace:
+    generateName: tiny-
+    labels:
+      environment: constrained
+  quota:
+    requests:
+      cpu: 250m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  limits:
+    default:
+      cpu: 100m
+      memory: 128Mi
+    defaultRequest:
+      cpu: 50m
+      memory: 64Mi
+    max:
+      cpu: 200m
+      memory: 256Mi
+  networkPolicy:
+    defaultDeny: true
+  allowedOverrides:
+    - owner

@@ -25,6 +25,7 @@ spec:
 | `idleTTL` | Expire after inactivity (`touch` heartbeats) |
 | `renewable` | Allow `extend` |
 | `warnings` | Durations before expiry → Kubernetes Events |
+| `templateRef` | Instantiate an `EnvironmentTemplate` |
 | `policyRef` | Bind to `EnvironmentLeasePolicy` |
 | `namespace` | Fixed name or `generateName` |
 | `quota` / `limits` / `networkPolicy` | Managed Namespace constraints |

@@ -12,5 +12,9 @@ Small, runnable manifests. Prefer `kubectl apply --dry-run=client -f` first.
 | [06-github-preview.yaml](06-github-preview.yaml) | PR-shaped lease |
 | [07-notifications.yaml](07-notifications.yaml) | Honest note — outbound notifications are roadmap |
 | [08-hibernation.yaml](08-hibernation.yaml) | Opt-in suspend/resume |
+| [09-pr-preview-template.yaml](09-pr-preview-template.yaml) | PR preview template |
+| [10-backend-sandbox-template.yaml](10-backend-sandbox-template.yaml) | Developer sandbox template |
+| [11-ci-integration-template.yaml](11-ci-integration-template.yaml) | CI integration template |
+| [12-constrained-template.yaml](12-constrained-template.yaml) | Resource-constrained template |
 
 Also see [`config/samples/`](../config/samples/).

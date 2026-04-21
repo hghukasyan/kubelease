@@ -12,7 +12,7 @@ Integration Service
 	 v
 Kubernetes API (control cluster)
 	 |
-	 +--> EnvironmentLease / Policy / ClusterTarget
+	 +--> EnvironmentLease / Template / Policy / ClusterTarget
 	 |
 	 v
 KubeLease Controller
@@ -28,6 +28,7 @@ KubeLease Controller
 |---|---|
 | `EnvironmentLease` CR | Desired TTL, policyRef, clusterRef, idleTTL, owner |
 | `EnvironmentLeasePolicy` | Defaults and hard limits (cluster-scoped) |
+| `EnvironmentTemplate` | Approved reusable environment blueprints |
 | `ClusterTarget` CR | Remote cluster registration; credentials via Secret only |
 | Controller | Provision/reconcile/cleanup on local or remote client |
 | Integration service (`kubelease-webhook`) | Authenticated create/expire/touch; GitHub PR lifecycle |

@@ -13,7 +13,7 @@ There is no Homebrew formula yet. Do not document `brew install` until a tap exi
 
 ## CRDs
 
-Always install CRDs before the controller:
+Always install CRDs before the controller, including `EnvironmentTemplate`:
 
 ```bash
 make install
