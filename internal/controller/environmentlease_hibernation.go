@@ -292,6 +292,7 @@ func (r *EnvironmentLeaseReconciler) persistLeaseStatus(ctx context.Context, lea
 	if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
 		return err
 	}
+	r.reapplyResolvedSpec(leaseObj)
 	leaseObj.Status.Effective = effective
 	if cluster != nil {
 		c := *cluster
