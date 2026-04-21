@@ -32,7 +32,14 @@ func ValidateSpec(leaseObj *platformv1alpha1.EnvironmentLease) error {
 	if err := ValidateWarnings(leaseObj.Spec.Warnings); err != nil {
 		return err
 	}
-	if err := resources.ValidateNamespaceSpec(leaseObj.Spec.Namespace); err != nil {
+	if leaseObj.Spec.TemplateRef != nil {
+		if leaseObj.Spec.TemplateRef.Name == "" {
+			return fmt.Errorf("templateRef.name must not be empty")
+		}
+		if leaseObj.Spec.Namespace.Name != "" && resources.IsProtectedNamespace(leaseObj.Spec.Namespace.Name) {
+			return fmt.Errorf("cannot manage protected namespace %q", leaseObj.Spec.Namespace.Name)
+		}
+	} else if err := resources.ValidateNamespaceSpec(leaseObj.Spec.Namespace); err != nil {
 		return err
 	}
 	if leaseObj.Status.Namespace != "" && resources.IsProtectedNamespace(leaseObj.Status.Namespace) {
