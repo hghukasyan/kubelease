@@ -78,6 +78,8 @@ const (
 	ConditionDegraded           = "Degraded"
 	ConditionTargetClusterReady = "TargetClusterReady"
 	ConditionSuspended          = "Suspended"
+	ConditionTemplateResolved   = "TemplateResolved"
+	ConditionPolicyViolation    = "PolicyViolation"
 )
 
 // Condition reasons.
@@ -121,6 +123,14 @@ const (
 	ReasonWorkloadMissing             = "WorkloadMissing"
 	ReasonNoEligibleWorkloads         = "NoEligibleWorkloads"
 	ReasonIdleSuspend                 = "IdleSuspend"
+	ReasonTemplateResolved            = "TemplateResolved"
+	ReasonTemplateNotFound            = "TemplateNotFound"
+	ReasonTemplateInvalid             = "TemplateInvalid"
+	ReasonTemplateUIDMismatch         = "TemplateUIDMismatch"
+	ReasonTemplateAccessDenied        = "TemplateAccessDenied"
+	ReasonTemplateSnapshotTooLarge    = "TemplateSnapshotTooLarge"
+	ReasonOverrideRejected            = "OverrideRejected"
+	ReasonNoTemplate                  = "NoTemplate"
 )
 
 // CleanupMode controls finalizer behavior when remote cleanup cannot complete.
@@ -290,6 +300,13 @@ type NetworkPolicySpec struct {
 // clusterRef and placement are mutually exclusive.
 // +kubebuilder:validation:XValidation:rule="!(has(self.clusterRef) && has(self.placement))",message="clusterRef and placement are mutually exclusive"
 type EnvironmentLeaseSpec struct {
+	// TemplateRef references a cluster-scoped EnvironmentTemplate.
+	// When omitted, the lease behaves exactly as before templates existed.
+	// When set, omitted lease fields inherit template defaults, then policy
+	// constraints are applied. Resolution is snapshotted on status.
+	// +optional
+	TemplateRef *LocalObjectReference `json:"templateRef,omitempty"`
+
 	// PolicyRef references a cluster-scoped EnvironmentLeasePolicy.
 	// +optional
 	PolicyRef *LocalObjectReference `json:"policyRef,omitempty"`
@@ -347,8 +364,10 @@ type EnvironmentLeaseSpec struct {
 	Owner OwnerSpec `json:"owner,omitempty"`
 
 	// Namespace configures the managed Namespace.
-	// +kubebuilder:validation:Required
-	Namespace NamespaceSpec `json:"namespace"`
+	// Required for leases without templateRef. Templated leases may omit
+	// namespace when the template supplies generateName or name.
+	// +optional
+	Namespace NamespaceSpec `json:"namespace,omitempty"`
 
 	// Quota, if set, creates a ResourceQuota in the managed Namespace.
 	// +optional
@@ -548,6 +567,11 @@ type EnvironmentLeaseStatus struct {
 	// entered Suspending and has no retained replica snapshot.
 	// +optional
 	Suspension *SuspensionStatus `json:"suspension,omitempty"`
+
+	// ResolvedTemplate is the immutable template resolution snapshot.
+	// Nil when the lease has no templateRef.
+	// +optional
+	ResolvedTemplate *ResolvedTemplateStatus `json:"resolvedTemplate,omitempty"`
 }
 
 // SuspendedWorkload records one opted-in Deployment captured before scale-down.

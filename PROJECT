@@ -31,4 +31,11 @@ resources:
   kind: ClusterTarget
   path: github.com/hghukasyan/kubelease/api/v1alpha1
   version: v1alpha1
+- api:
+    crdVersion: v1
+  domain: kubelease.io
+  group: platform
+  kind: EnvironmentTemplate
+  path: github.com/hghukasyan/kubelease/api/v1alpha1
+  version: v1alpha1
 version: "3"

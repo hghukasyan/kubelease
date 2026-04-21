@@ -1,0 +1,28 @@
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentTemplate
+metadata:
+  labels:
+    app.kubernetes.io/name: kubelease
+    app.kubernetes.io/managed-by: kustomize
+  name: backend-preview
+spec:
+  ttl: 8h
+  maxTTL: 72h
+  idleTTL: 2h
+  renewable: true
+  policyRef:
+    name: preview-default
+  namespace:
+    generateName: preview-
+    labels:
+      environment: preview
+  quota:
+    requests:
+      cpu: "2"
+      memory: 4Gi
+  networkPolicy:
+    defaultDeny: true
+  allowedOverrides:
+    - ttl
+    - owner
+    - namespace.name
