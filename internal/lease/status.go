@@ -55,7 +55,33 @@ func StatusEqual(a, b platformv1alpha1.EnvironmentLeaseStatus) bool {
 	if !resolvedTemplateEqual(a.ResolvedTemplate, b.ResolvedTemplate) {
 		return false
 	}
+	if !placementStatusEqual(a.Placement, b.Placement) {
+		return false
+	}
+	if !reservationStatusEqual(a.Reservation, b.Reservation) {
+		return false
+	}
 	return conditionsEqual(a.Conditions, b.Conditions)
+}
+
+func placementStatusEqual(a, b *platformv1alpha1.PlacementDecisionStatus) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Strategy == b.Strategy && a.Selected == b.Selected && a.Reason == b.Reason
+}
+
+func reservationStatusEqual(a, b *platformv1alpha1.ReservationStatus) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.Cluster == b.Cluster && a.Phase == b.Phase && a.CPU == b.CPU && a.Memory == b.Memory
 }
 
 func resolvedTemplateEqual(a, b *platformv1alpha1.ResolvedTemplateStatus) bool {
@@ -227,6 +253,12 @@ func DeepCopyStatus(s platformv1alpha1.EnvironmentLeaseStatus) platformv1alpha1.
 	}
 	if s.ResolvedTemplate != nil {
 		out.ResolvedTemplate = s.ResolvedTemplate.DeepCopy()
+	}
+	if s.Placement != nil {
+		out.Placement = s.Placement.DeepCopy()
+	}
+	if s.Reservation != nil {
+		out.Reservation = s.Reservation.DeepCopy()
 	}
 	return out
 }

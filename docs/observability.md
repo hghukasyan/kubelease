@@ -16,6 +16,9 @@ Examples (bounded label cardinality — no lease names or PR numbers):
 - Multi-cluster metrics include a carefully bounded cluster label where applicable
 - Templates: `kubelease_template_resolutions_total{result=fresh|snapshot}` and
   `kubelease_template_rejections_total{reason=...}` (bounded enums, never names)
+- Placement: `kubelease_placement_attempts_total` /
+  `kubelease_placement_failures_total`. Capacity telemetry is estimated and is
+  not a scheduler guarantee. See [capacity-aware placement](capacity-aware-placement.md).
 - Hibernation: `kubelease_suspended_environments`, suspend/resume latency,
   estimated released CPU/memory **requests** (not financial savings), and
   failure counters. See [hibernation](hibernation.md).

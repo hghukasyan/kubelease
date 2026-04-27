@@ -1,0 +1,17 @@
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLease
+metadata:
+  name: capacity-preview
+spec:
+  ttl: 4h
+  placement:
+    selector:
+      matchLabels:
+        kubelease.io/tier: dev
+    strategy: LeastAllocated
+  quota:
+    requests:
+      cpu: "250m"
+      memory: 256Mi
+  namespace:
+    generateName: cap-preview-

@@ -22,6 +22,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"time"
 
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	platformv1alpha1 "github.com/hghukasyan/kubelease/api/v1alpha1"
+	"github.com/hghukasyan/kubelease/internal/capacity"
 )
 
 // Decision is the outcome of cluster placement for one lease.
@@ -42,6 +44,10 @@ type Decision struct {
 	Message string
 	// Reselected is true when a prior sticky selection was discarded before provisioning.
 	Reselected bool
+	// Strategy is the scoring strategy used for this decision.
+	Strategy platformv1alpha1.PlacementStrategy
+	// Report is the explainability snapshot.
+	Report *platformv1alpha1.PlacementDecisionStatus
 }
 
 // Options tunes Decide.
@@ -49,6 +55,12 @@ type Options struct {
 	// ActiveLeaseCounts maps ClusterTarget name → soft active lease count.
 	// When nil, capacity from ClusterTarget.status.capacity is used.
 	ActiveLeaseCounts map[string]int32
+	// Now is used for stale telemetry checks. Zero means time.Now.
+	Now time.Time
+	// Ledgers maps cluster name to reservation totals. Optional.
+	Ledgers map[string]capacity.Totals
+	// Demand is the estimated resource reservation for this lease.
+	Demand capacity.Demand
 }
 
 // StatusClusterNameIndex is the field indexer key for status.cluster.name.
@@ -70,7 +82,7 @@ func ValidateExclusive(spec platformv1alpha1.EnvironmentLeaseSpec) error {
 //  1. clusterRef → exact target (policy-constrained)
 //  2. sticky status.cluster when already provisioned (status.namespace set) — never migrate
 //  3. sticky status.cluster when not provisioned and target still eligible
-//  4. placement / policy default selector → deterministic pick among candidates
+//  4. placement / policy default selector → hard constraints, then strategy score
 //  5. neither → local
 //
 // Before Namespace exists, an unhealthy/disabled sticky target may be reselected.
@@ -85,7 +97,14 @@ func Decide(
 	if err := ValidateExclusive(leaseObj.Spec); err != nil {
 		return Decision{}, err
 	}
+	if opts.Now.IsZero() {
+		opts.Now = time.Now().UTC()
+	}
+	if opts.Demand.Slots == 0 {
+		opts.Demand = capacity.DemandFromLease(leaseObj)
+	}
 
+	strategy := resolveStrategy(leaseObj, policy)
 	policySel, err := selectorFromPlacement(policyPlacement(policy))
 	if err != nil {
 		return Decision{}, fmt.Errorf("policy placement selector: %w", err)
@@ -106,7 +125,7 @@ func Decide(
 
 	// After a Namespace exists, never follow a mutated clusterRef or selector.
 	if provisioned && sticky != "" {
-		return Decision{ClusterName: sticky}, nil
+		return stickyDecision(sticky, strategy, "sticky placement after provisioning; migration refused"), nil
 	}
 
 	// 1. Explicit clusterRef
@@ -119,7 +138,7 @@ func Decide(
 		if err := enforcePolicyOnTarget(target, policySel); err != nil {
 			return Decision{}, err
 		}
-		return Decision{ClusterName: name}, nil
+		return stickyDecision(name, strategy, "explicit clusterRef"), nil
 	}
 
 	// 2–3. Sticky selection
@@ -127,35 +146,98 @@ func Decide(
 		target, err := getTarget(ctx, hub, sticky)
 		if err == nil && matchesSelectors(target, leaseSel, policySel) &&
 			targetHealthyEnabled(target) {
-			// Soft capacity is not re-checked for sticky leases (already assigned).
-			return Decision{ClusterName: sticky}, nil
+			return stickyDecision(sticky, strategy, "sticky placement before provisioning"), nil
 		}
 		if provisioned {
-			// Sticky after provisioning — surface unavailability via client resolve.
-			return Decision{ClusterName: sticky}, nil
+			return stickyDecision(sticky, strategy, "sticky placement after provisioning; migration refused"), nil
 		}
-		// Reselection allowed before Namespace exists.
 		if needsPlacement {
-			d, err := selectFromCandidates(ctx, hub, leaseObj, leaseSel, policySel, opts)
+			d, err := selectFromCandidates(ctx, hub, leaseObj, policy, leaseSel, policySel, opts, strategy)
 			if err != nil {
 				return Decision{}, err
 			}
 			d.Reselected = true
 			return d, nil
 		}
-		return Decision{ClusterName: platformv1alpha1.LocalClusterName, Reselected: true}, nil
+		d := stickyDecision(platformv1alpha1.LocalClusterName, strategy, "reselected local after sticky target became ineligible")
+		d.Reselected = true
+		return d, nil
 	}
 	if sticky == platformv1alpha1.LocalClusterName && provisioned {
-		return Decision{ClusterName: platformv1alpha1.LocalClusterName}, nil
+		return stickyDecision(platformv1alpha1.LocalClusterName, strategy, "sticky local placement"), nil
 	}
 
 	// 4. Placement / policy-as-default
 	if needsPlacement {
-		return selectFromCandidates(ctx, hub, leaseObj, leaseSel, policySel, opts)
+		return selectFromCandidates(ctx, hub, leaseObj, policy, leaseSel, policySel, opts, strategy)
 	}
 
 	// 5. Local default
-	return Decision{ClusterName: platformv1alpha1.LocalClusterName}, nil
+	return stickyDecision(platformv1alpha1.LocalClusterName, strategy, "no clusterRef or placement; using local cluster"), nil
+}
+
+// Explain recomputes a placement report without requiring a prior status snapshot.
+// Sticky selection is preserved, but candidates and rejections are still listed.
+func Explain(
+	ctx context.Context,
+	hub client.Client,
+	leaseObj *platformv1alpha1.EnvironmentLease,
+	policy *platformv1alpha1.EnvironmentLeasePolicy,
+	opts Options,
+) (Decision, error) {
+	d, err := Decide(ctx, hub, leaseObj, policy, opts)
+	if err != nil {
+		return d, err
+	}
+	if d.Report != nil && len(d.Report.Candidates) > 0 {
+		return d, nil
+	}
+	if leaseObj.Spec.Placement == nil && (policy == nil || policy.Spec.Placement == nil) {
+		return d, nil
+	}
+	clone := leaseObj.DeepCopy()
+	clone.Status.Namespace = ""
+	clone.Status.Cluster = nil
+	if opts.Ledgers == nil {
+		opts.Ledgers = loadLedgerTotalsExcept(ctx, hub, string(leaseObj.UID))
+	}
+	if opts.ActiveLeaseCounts != nil {
+		counts := map[string]int32{}
+		for k, v := range opts.ActiveLeaseCounts {
+			counts[k] = v
+		}
+		if leaseObj.Status.Cluster != nil && counts[leaseObj.Status.Cluster.Name] > 0 {
+			counts[leaseObj.Status.Cluster.Name]--
+		}
+		opts.ActiveLeaseCounts = counts
+	}
+	full, ferr := Decide(ctx, hub, clone, policy, opts)
+	if ferr != nil || full.Report == nil {
+		return d, ferr
+	}
+	if d.Report == nil {
+		d.Report = full.Report
+		return d, nil
+	}
+	d.Report.Candidates = full.Report.Candidates
+	d.Report.Rejected = full.Report.Rejected
+	if d.Report.Selected == "" {
+		d.Report.Selected = d.ClusterName
+	}
+	return d, nil
+}
+
+func stickyDecision(name string, strategy platformv1alpha1.PlacementStrategy, reason string) Decision {
+	return Decision{
+		ClusterName: name,
+		Strategy:    strategy,
+		Message:     reason,
+		Report: &platformv1alpha1.PlacementDecisionStatus{
+			Strategy: strategy,
+			Selected: name,
+			Reason:   reason,
+		},
+	}
 }
 
 func policyPlacement(policy *platformv1alpha1.EnvironmentLeasePolicy) *platformv1alpha1.PlacementSpec {
@@ -226,8 +308,10 @@ func selectFromCandidates(
 	ctx context.Context,
 	hub client.Client,
 	leaseObj *platformv1alpha1.EnvironmentLease,
+	policy *platformv1alpha1.EnvironmentLeasePolicy,
 	leaseSel, policySel labels.Selector,
 	opts Options,
+	strategy platformv1alpha1.PlacementStrategy,
 ) (Decision, error) {
 	var list platformv1alpha1.ClusterTargetList
 	if err := hub.List(ctx, &list); err != nil {
@@ -242,37 +326,110 @@ func selectFromCandidates(
 			}
 		}
 	}
+	ledgers := opts.Ledgers
+	if ledgers == nil {
+		ledgers = loadLedgerTotals(ctx, hub)
+	}
 
-	candidates := make([]*platformv1alpha1.ClusterTarget, 0, len(list.Items))
+	views := make([]clusterView, 0, len(list.Items))
+	rejected := make([]platformv1alpha1.PlacementCandidateStatus, 0)
 	for i := range list.Items {
 		t := &list.Items[i]
-		if !targetHealthyEnabled(t) {
+		view := clusterView{
+			Target:   t,
+			Snapshot: capacity.FromStatus(t.Status.Capacity),
+			Totals:   ledgers[t.Name],
+			Active:   counts[t.Name],
+		}
+		if reason := evaluateConstraints(view, leaseSel, policySel, opts.Demand, strategy, opts.Now, counts); reason != "" {
+			rejected = append(rejected, platformv1alpha1.PlacementCandidateStatus{
+				Name: t.Name, Rejected: true, Reason: reason,
+			})
 			continue
 		}
-		if !matchesSelectors(t, leaseSel, policySel) {
-			continue
-		}
-		if !underSoftCapacity(t, counts) {
-			continue
-		}
-		candidates = append(candidates, t)
+		views = append(views, view)
 	}
-	if len(candidates) == 0 {
+
+	report := &platformv1alpha1.PlacementDecisionStatus{
+		Strategy: strategy,
+		Rejected: boundReport(rejected),
+	}
+	if len(views) == 0 {
+		report.Reason = "no matching Ready ClusterTarget for placement selector"
 		return Decision{
-			Pending: true,
-			Message: "no matching Ready ClusterTarget for placement selector",
+			Pending:  true,
+			Message:  report.Reason,
+			Strategy: strategy,
+			Report:   report,
 		}, nil
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		return candidates[i].Name < candidates[j].Name
-	})
-	return Decision{ClusterName: pickStable(leaseObj, candidates)}, nil
+	var selected string
+	var scored []ScoredCandidate
+	if strategy == platformv1alpha1.PlacementStrategyStableHash || strategy == "" {
+		candidates := make([]*platformv1alpha1.ClusterTarget, 0, len(views))
+		for i := range views {
+			candidates = append(candidates, views[i].Target)
+			report.Candidates = append(report.Candidates, platformv1alpha1.PlacementCandidateStatus{
+				Name: views[i].Target.Name, Reason: "eligible for stable hash",
+			})
+		}
+		sort.Slice(candidates, func(i, j int) bool {
+			return candidates[i].Name < candidates[j].Name
+		})
+		sort.Slice(report.Candidates, func(i, j int) bool {
+			return report.Candidates[i].Name < report.Candidates[j].Name
+		})
+		selected = pickStable(leaseObj, candidates)
+		report.Reason = fmt.Sprintf("stable hash of lease identity among %d eligible clusters", len(candidates))
+	} else {
+		scored = scoreCandidates(views, strategy, preferredRegion(leaseObj, policy))
+		for _, s := range scored {
+			report.Candidates = append(report.Candidates, platformv1alpha1.PlacementCandidateStatus{
+				Name: s.Name, Score: s.Score, Reason: s.Reason,
+			})
+		}
+		selected = pickScored(scored)
+		report.Reason = fmt.Sprintf("%s selected %s with deterministic name tie-break", strategy, selected)
+	}
+	report.Selected = selected
+	report.Candidates = boundReport(report.Candidates)
+	return Decision{
+		ClusterName: selected,
+		Message:     report.Reason,
+		Strategy:    strategy,
+		Report:      report,
+	}, nil
+}
+
+func boundReport(in []platformv1alpha1.PlacementCandidateStatus) []platformv1alpha1.PlacementCandidateStatus {
+	if len(in) <= platformv1alpha1.MaxPlacementReportEntries {
+		return in
+	}
+	return in[:platformv1alpha1.MaxPlacementReportEntries]
+}
+
+func loadLedgerTotals(ctx context.Context, hub client.Client) map[string]capacity.Totals {
+	return loadLedgerTotalsExcept(ctx, hub, "")
+}
+
+func loadLedgerTotalsExcept(ctx context.Context, hub client.Client, leaseUID string) map[string]capacity.Totals {
+	out := map[string]capacity.Totals{}
+	var list platformv1alpha1.ClusterCapacityLedgerList
+	if err := hub.List(ctx, &list); err != nil {
+		return out
+	}
+	for i := range list.Items {
+		totals := capacity.TotalsFromLedgerExcept(&list.Items[i], leaseUID)
+		out[list.Items[i].Spec.ClusterName] = totals
+		if list.Items[i].Spec.ClusterName == "" {
+			out[list.Items[i].Name] = totals
+		}
+	}
+	return out
 }
 
 // pickStable chooses deterministically via lease UID hash among sorted candidates.
-// Tradeoff vs "first sorted name": hashing spreads load across matches while
-// remaining stable across reconciles for a given lease identity.
 func pickStable(leaseObj *platformv1alpha1.EnvironmentLease, candidates []*platformv1alpha1.ClusterTarget) string {
 	key := string(leaseObj.UID)
 	if key == "" {
@@ -305,4 +462,16 @@ func CountActiveLeases(ctx context.Context, hub client.Client) (map[string]int32
 		out[l.Status.Cluster.Name]++
 	}
 	return out, nil
+}
+
+// StatusFromDecision copies a Decision into lease status.
+func StatusFromDecision(d Decision) *platformv1alpha1.PlacementDecisionStatus {
+	if d.Report != nil {
+		return d.Report
+	}
+	return &platformv1alpha1.PlacementDecisionStatus{
+		Strategy: d.Strategy,
+		Selected: d.ClusterName,
+		Reason:   d.Message,
+	}
 }

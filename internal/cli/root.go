@@ -62,6 +62,7 @@ Common commands:
   resume   Restore a hibernated environment
   expire   End a lease and clean up
   cluster  Inspect ClusterTargets
+  placement Explain cluster placement decisions
   template List, get, and validate EnvironmentTemplates
 `,
 	}
@@ -74,6 +75,7 @@ Common commands:
 	root.AddCommand(newListCommand(gf))
 	root.AddCommand(newGetCommand(gf))
 	root.AddCommand(newClusterCommand(gf))
+	root.AddCommand(newPlacementCommand(gf))
 	root.AddCommand(newExtendCommand(gf))
 	root.AddCommand(newTouchCommand(gf))
 	root.AddCommand(newSuspendCommand(gf))

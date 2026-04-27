@@ -17,6 +17,9 @@ limitations under the License.
 package v1alpha1
 
 import (
+	"time"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -92,11 +95,34 @@ type ClusterTargetSpec struct {
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
 
-	// MaxActiveLeases is a soft capacity ceiling for placement.
-	// Counts are best-effort (not transactional); races may slightly exceed this.
+	// MaxActiveLeases is the environment budget for this target.
+	// Placement reservations enforce this ceiling with optimistic concurrency.
+	// Suspended environments still occupy a lease slot.
 	// +optional
 	// +kubebuilder:validation:Minimum=0
 	MaxActiveLeases *int32 `json:"maxActiveLeases,omitempty"`
+
+	// PlacementWeight is used by the Weighted placement strategy.
+	// Defaults to 100 when unset. Higher weight attracts more new placements.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=10000
+	PlacementWeight *int32 `json:"placementWeight,omitempty"`
+
+	// CapacityRefreshInterval is how often the controller refreshes node/pod
+	// telemetry for this target. Defaults to 30s when unset.
+	// +optional
+	CapacityRefreshInterval *metav1.Duration `json:"capacityRefreshInterval,omitempty"`
+
+	// CapacityStaleAfter marks telemetry stale when older than this duration.
+	// Defaults to 90s when unset. Capacity-aware strategies reject stale targets.
+	// +optional
+	CapacityStaleAfter *metav1.Duration `json:"capacityStaleAfter,omitempty"`
+
+	// CapacityBudget optionally caps estimated CPU and memory that KubeLease
+	// environments may reserve on this target. This is not a scheduler guarantee.
+	// +optional
+	CapacityBudget *ClusterCapacityBudget `json:"capacityBudget,omitempty"`
 
 	// ClientQPS overrides the default remote client QPS for this target.
 	// Safe default is applied when unset (see remote provider). Capped at 50.
@@ -126,16 +152,113 @@ func (s ClusterTargetSpec) IsEnabled() bool {
 	return *s.Enabled
 }
 
-// ClusterCapacityStatus is lightweight lease-count capacity (not CPU/memory).
+const (
+	// DefaultPlacementWeight is used when ClusterTarget.spec.placementWeight is unset.
+	DefaultPlacementWeight int32 = 100
+	// DefaultCapacityRefreshInterval is the default telemetry refresh period.
+	DefaultCapacityRefreshInterval = 30 * time.Second
+	// DefaultCapacityStaleAfter is the default stale-telemetry threshold.
+	DefaultCapacityStaleAfter = 90 * time.Second
+)
+
+// ClusterCapacityBudget caps estimated resources KubeLease may reserve.
+type ClusterCapacityBudget struct {
+	// MaxCPU is the maximum estimated CPU requests that may be reserved.
+	// +optional
+	MaxCPU *resource.Quantity `json:"maxCPU,omitempty"`
+
+	// MaxMemory is the maximum estimated memory requests that may be reserved.
+	// +optional
+	MaxMemory *resource.Quantity `json:"maxMemory,omitempty"`
+}
+
+// ClusterCapacityStatus is observed lease occupancy plus estimated resource telemetry.
+// Figures are estimates from Node allocatable and Pod requests. They do not
+// guarantee that the Kubernetes scheduler can place future Pods.
 type ClusterCapacityStatus struct {
-	// ActiveLeases is the soft count of EnvironmentLeases with status.cluster.name
-	// equal to this target (best-effort).
+	// ActiveLeases is the count of non-expired EnvironmentLeases placed here,
+	// including Suspended environments (they still occupy a lease slot).
 	// +optional
 	ActiveLeases int32 `json:"activeLeases,omitempty"`
+
+	// SuspendedLeases is the count of Suspended environments on this target.
+	// +optional
+	SuspendedLeases int32 `json:"suspendedLeases,omitempty"`
 
 	// MaxLeases mirrors Spec.MaxActiveLeases when set.
 	// +optional
 	MaxLeases *int32 `json:"maxLeases,omitempty"`
+
+	// AllocatableCPU is the sum of Ready node allocatable CPU.
+	// +optional
+	AllocatableCPU *resource.Quantity `json:"allocatableCPU,omitempty"`
+
+	// AllocatableMemory is the sum of Ready node allocatable memory.
+	// +optional
+	AllocatableMemory *resource.Quantity `json:"allocatableMemory,omitempty"`
+
+	// RequestedCPU is the sum of non-terminal Pod CPU requests.
+	// Suspended environments that scaled to zero no longer contribute.
+	// +optional
+	RequestedCPU *resource.Quantity `json:"requestedCPU,omitempty"`
+
+	// RequestedMemory is the sum of non-terminal Pod memory requests.
+	// +optional
+	RequestedMemory *resource.Quantity `json:"requestedMemory,omitempty"`
+
+	// ReservedCPU is CPU held by ClusterCapacityLedger reservations that are
+	// not yet visible as Pod requests (phase=Reserved).
+	// +optional
+	ReservedCPU *resource.Quantity `json:"reservedCPU,omitempty"`
+
+	// ReservedMemory is memory held by pending ledger reservations.
+	// +optional
+	ReservedMemory *resource.Quantity `json:"reservedMemory,omitempty"`
+
+	// ObservedAt is when resource telemetry was last successfully collected.
+	// +optional
+	ObservedAt *metav1.Time `json:"observedAt,omitempty"`
+
+	// Stale is true when telemetry is missing or older than capacityStaleAfter.
+	// +optional
+	Stale bool `json:"stale,omitempty"`
+
+	// TelemetryError records the last discovery failure without clearing prior samples.
+	// +optional
+	TelemetryError string `json:"telemetryError,omitempty"`
+
+	// SchedulabilityGuaranteed is always false. Capacity is an estimate used for
+	// placement scoring, not a substitute for the Kubernetes scheduler.
+	// +optional
+	SchedulabilityGuaranteed bool `json:"schedulabilityGuaranteed,omitempty"`
+}
+
+// RefreshInterval returns the effective capacity refresh period.
+func (s ClusterTargetSpec) RefreshInterval() time.Duration {
+	if s.CapacityRefreshInterval != nil && s.CapacityRefreshInterval.Duration > 0 {
+		return s.CapacityRefreshInterval.Duration
+	}
+	return DefaultCapacityRefreshInterval
+}
+
+// StaleAfter returns the effective stale-telemetry threshold.
+func (s ClusterTargetSpec) StaleAfter() time.Duration {
+	if s.CapacityStaleAfter != nil && s.CapacityStaleAfter.Duration > 0 {
+		return s.CapacityStaleAfter.Duration
+	}
+	refresh := s.RefreshInterval()
+	if refresh*3 > DefaultCapacityStaleAfter {
+		return refresh * 3
+	}
+	return DefaultCapacityStaleAfter
+}
+
+// Weight returns the effective placement weight.
+func (s ClusterTargetSpec) Weight() int32 {
+	if s.PlacementWeight != nil && *s.PlacementWeight > 0 {
+		return *s.PlacementWeight
+	}
+	return DefaultPlacementWeight
 }
 
 // ClusterTargetStatus is the observed health of a remote cluster connection.

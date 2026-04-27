@@ -1,0 +1,246 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: clustercapacityledgers.platform.kubelease.io
+spec:
+  group: platform.kubelease.io
+  names:
+    kind: ClusterCapacityLedger
+    listKind: ClusterCapacityLedgerList
+    plural: clustercapacityledgers
+    shortNames:
+    - cpledger
+    - capledger
+    singular: clustercapacityledger
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.clusterName
+      name: Cluster
+      type: string
+    - jsonPath: .status.reservedLeases
+      name: Leases
+      type: integer
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          ClusterCapacityLedger stores Kubernetes-native capacity reservations for one cluster.
+
+          The object name equals spec.clusterName. Controllers recover reservations after
+          restart by reading this object; orphaned entries are garbage-collected when the
+          owning EnvironmentLease is gone or finished cleanup.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              ClusterCapacityLedgerSpec is controller-owned reservation state for one cluster.
+              Updates use optimistic concurrency (resourceVersion) so concurrent lease
+              reconciles cannot oversubscribe configured environment budgets.
+            properties:
+              clusterName:
+                description: ClusterName is "local" or a ClusterTarget name. Must
+                  match metadata.name.
+                minLength: 1
+                type: string
+              reservations:
+                description: Reservations is the durable set of held environment budgets.
+                items:
+                  description: CapacityReservation is one durable environment budget
+                    hold.
+                  properties:
+                    cpu:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: CPU is the estimated CPU request reserved for this
+                        environment.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    createdAt:
+                      description: CreatedAt is when the reservation was first written.
+                      format: date-time
+                      type: string
+                    leaseName:
+                      description: LeaseName is the EnvironmentLease name.
+                      type: string
+                    leaseUID:
+                      description: LeaseUID binds the reservation to a specific lease
+                        identity.
+                      type: string
+                    memory:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      description: Memory is the estimated memory request reserved
+                        for this environment.
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    phase:
+                      description: Phase is Reserved, Committed, or Suspended.
+                      enum:
+                      - Reserved
+                      - Committed
+                      - Suspended
+                      type: string
+                    slots:
+                      description: Slots is the lease-budget occupancy. Always 1 while
+                        the reservation exists.
+                      format: int32
+                      type: integer
+                  required:
+                  - leaseName
+                  - leaseUID
+                  - phase
+                  type: object
+                type: array
+                x-kubernetes-list-map-keys:
+                - leaseUID
+                x-kubernetes-list-type: map
+            required:
+            - clusterName
+            type: object
+          status:
+            description: ClusterCapacityLedgerStatus is observed reservation totals
+              and local telemetry.
+            properties:
+              capacity:
+                description: |-
+                  Capacity is local-cluster telemetry when ClusterName is "local".
+                  Remote targets publish telemetry on ClusterTarget.status.capacity.
+                properties:
+                  activeLeases:
+                    description: |-
+                      ActiveLeases is the count of non-expired EnvironmentLeases placed here,
+                      including Suspended environments (they still occupy a lease slot).
+                    format: int32
+                    type: integer
+                  allocatableCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: AllocatableCPU is the sum of Ready node allocatable
+                      CPU.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  allocatableMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: AllocatableMemory is the sum of Ready node allocatable
+                      memory.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  maxLeases:
+                    description: MaxLeases mirrors Spec.MaxActiveLeases when set.
+                    format: int32
+                    type: integer
+                  observedAt:
+                    description: ObservedAt is when resource telemetry was last successfully
+                      collected.
+                    format: date-time
+                    type: string
+                  requestedCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      RequestedCPU is the sum of non-terminal Pod CPU requests.
+                      Suspended environments that scaled to zero no longer contribute.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  requestedMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: RequestedMemory is the sum of non-terminal Pod memory
+                      requests.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  reservedCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      ReservedCPU is CPU held by ClusterCapacityLedger reservations that are
+                      not yet visible as Pod requests (phase=Reserved).
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  reservedMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: ReservedMemory is memory held by pending ledger reservations.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  schedulabilityGuaranteed:
+                    description: |-
+                      SchedulabilityGuaranteed is always false. Capacity is an estimate used for
+                      placement scoring, not a substitute for the Kubernetes scheduler.
+                    type: boolean
+                  stale:
+                    description: Stale is true when telemetry is missing or older
+                      than capacityStaleAfter.
+                    type: boolean
+                  suspendedLeases:
+                    description: SuspendedLeases is the count of Suspended environments
+                      on this target.
+                    format: int32
+                    type: integer
+                  telemetryError:
+                    description: TelemetryError records the last discovery failure
+                      without clearing prior samples.
+                    type: string
+                type: object
+              observedGeneration:
+                description: ObservedGeneration is the most recent generation observed.
+                format: int64
+                type: integer
+              reservedCPU:
+                anyOf:
+                - type: integer
+                - type: string
+                description: ReservedCPU is the sum of non-suspended reservation CPU.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
+              reservedLeases:
+                description: ReservedLeases is the number of reservation slots currently
+                  held.
+                format: int32
+                type: integer
+              reservedMemory:
+                anyOf:
+                - type: integer
+                - type: string
+                description: ReservedMemory is the sum of non-suspended reservation
+                  memory.
+                pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                x-kubernetes-int-or-string: true
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}

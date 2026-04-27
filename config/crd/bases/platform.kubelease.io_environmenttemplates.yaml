@@ -244,6 +244,11 @@ spec:
                   Placement is the default ClusterTarget selector.
                   Mutually exclusive with ClusterRef.
                 properties:
+                  preferredRegion:
+                    description: |-
+                      PreferredRegion is used by RegionPreferred. Compared against
+                      ClusterTarget labels kubelease.io/region or region.
+                    type: string
                   selector:
                     description: |-
                       Selector matches ClusterTarget scheduling labels (prefer metadata.labels
@@ -292,6 +297,17 @@ spec:
                         type: object
                     type: object
                     x-kubernetes-map-type: atomic
+                  strategy:
+                    description: |-
+                      Strategy scores eligible targets after hard constraints are applied.
+                      When omitted, StableHash is used for backward compatibility.
+                    enum:
+                    - StableHash
+                    - Balanced
+                    - LeastAllocated
+                    - Weighted
+                    - RegionPreferred
+                    type: string
                 type: object
               policyRef:
                 description: |-

@@ -18,8 +18,10 @@ package placement
 
 import (
 	"testing"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -33,6 +35,125 @@ func scheme(t *testing.T) *runtime.Scheme {
 	_ = corev1.AddToScheme(s)
 	_ = platformv1alpha1.AddToScheme(s)
 	return s
+}
+
+func TestDecide_LeastAllocated(t *testing.T) {
+	s := scheme(t)
+	a := readyTarget("aaa-east", map[string]string{"kubelease.io/region": "us-east"}, nil, 0)
+	b := readyTarget("bbb-east", map[string]string{"kubelease.io/region": "us-east"}, nil, 0)
+	now := metav1.Now()
+	allocCPU := parseQty("4")
+	allocMem := parseQty("8Gi")
+	a.Status.Capacity.AllocatableCPU = &allocCPU
+	a.Status.Capacity.AllocatableMemory = &allocMem
+	busyCPU := parseQty("3")
+	busyMem := parseQty("6Gi")
+	a.Status.Capacity.RequestedCPU = &busyCPU
+	a.Status.Capacity.RequestedMemory = &busyMem
+	a.Status.Capacity.ObservedAt = &now
+	idleCPU := parseQty("500m")
+	idleMem := parseQty("1Gi")
+	b.Status.Capacity.AllocatableCPU = &allocCPU
+	b.Status.Capacity.AllocatableMemory = &allocMem
+	b.Status.Capacity.RequestedCPU = &idleCPU
+	b.Status.Capacity.RequestedMemory = &idleMem
+	b.Status.Capacity.ObservedAt = &now
+	hub := fake.NewClientBuilder().WithScheme(s).WithObjects(a, b).Build()
+	leaseObj := &platformv1alpha1.EnvironmentLease{
+		ObjectMeta: metav1.ObjectMeta{Name: "l", UID: "u"},
+		Spec: platformv1alpha1.EnvironmentLeaseSpec{
+			Placement: &platformv1alpha1.PlacementSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubelease.io/region": "us-east"}},
+				Strategy: platformv1alpha1.PlacementStrategyLeastAllocated,
+			},
+		},
+	}
+	d, err := Decide(t.Context(), hub, leaseObj, nil, Options{Now: now.Time})
+	if err != nil || d.ClusterName != "bbb-east" {
+		t.Fatalf("got %+v err=%v", d, err)
+	}
+}
+
+func TestDecide_StaleRejectedForBalanced(t *testing.T) {
+	s := scheme(t)
+	stale := readyTarget("stale", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	fresh := readyTarget("fresh", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	old := metav1.NewTime(metav1.Now().Add(-10 * time.Minute))
+	now := metav1.Now()
+	stale.Status.Capacity.ObservedAt = &old
+	stale.Status.Capacity.Stale = true
+	fresh.Status.Capacity.ObservedAt = &now
+	hub := fake.NewClientBuilder().WithScheme(s).WithObjects(stale, fresh).Build()
+	leaseObj := &platformv1alpha1.EnvironmentLease{
+		ObjectMeta: metav1.ObjectMeta{Name: "l", UID: "u"},
+		Spec: platformv1alpha1.EnvironmentLeaseSpec{
+			Placement: &platformv1alpha1.PlacementSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubelease.io/tier": "dev"}},
+				Strategy: platformv1alpha1.PlacementStrategyBalanced,
+			},
+		},
+	}
+	d, err := Decide(t.Context(), hub, leaseObj, nil, Options{Now: now.Time})
+	if err != nil || d.ClusterName != "fresh" {
+		t.Fatalf("got %+v err=%v", d, err)
+	}
+}
+
+func TestDecide_RegionPreferredTieBreak(t *testing.T) {
+	s := scheme(t)
+	now := metav1.Now()
+	west := readyTarget("west-b", map[string]string{"kubelease.io/region": "us-west", "kubelease.io/tier": "dev"}, nil, 0)
+	eastA := readyTarget("east-a", map[string]string{"kubelease.io/region": "us-east", "kubelease.io/tier": "dev"}, nil, 0)
+	eastB := readyTarget("east-b", map[string]string{"kubelease.io/region": "us-east", "kubelease.io/tier": "dev"}, nil, 0)
+	west.Status.Capacity.ObservedAt = &now
+	eastA.Status.Capacity.ObservedAt = &now
+	eastB.Status.Capacity.ObservedAt = &now
+	hub := fake.NewClientBuilder().WithScheme(s).WithObjects(west, eastA, eastB).Build()
+	leaseObj := &platformv1alpha1.EnvironmentLease{
+		ObjectMeta: metav1.ObjectMeta{Name: "l", UID: "u"},
+		Spec: platformv1alpha1.EnvironmentLeaseSpec{
+			Placement: &platformv1alpha1.PlacementSpec{
+				Selector:        &metav1.LabelSelector{MatchLabels: map[string]string{"kubelease.io/tier": "dev"}},
+				Strategy:        platformv1alpha1.PlacementStrategyRegionPreferred,
+				PreferredRegion: "us-east",
+			},
+		},
+	}
+	d, err := Decide(t.Context(), hub, leaseObj, nil, Options{Now: now.Time})
+	if err != nil || d.ClusterName != "east-a" {
+		t.Fatalf("expected east-a tie-break, got %+v err=%v", d, err)
+	}
+}
+
+func TestDecide_Weighted(t *testing.T) {
+	s := scheme(t)
+	now := metav1.Now()
+	low := readyTarget("low", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	high := readyTarget("high", map[string]string{"kubelease.io/tier": "dev"}, nil, 0)
+	low.Status.Capacity.ObservedAt = &now
+	high.Status.Capacity.ObservedAt = &now
+	wLow := int32(10)
+	wHigh := int32(400)
+	low.Spec.PlacementWeight = &wLow
+	high.Spec.PlacementWeight = &wHigh
+	hub := fake.NewClientBuilder().WithScheme(s).WithObjects(low, high).Build()
+	leaseObj := &platformv1alpha1.EnvironmentLease{
+		ObjectMeta: metav1.ObjectMeta{Name: "l", UID: "u"},
+		Spec: platformv1alpha1.EnvironmentLeaseSpec{
+			Placement: &platformv1alpha1.PlacementSpec{
+				Selector: &metav1.LabelSelector{MatchLabels: map[string]string{"kubelease.io/tier": "dev"}},
+				Strategy: platformv1alpha1.PlacementStrategyWeighted,
+			},
+		},
+	}
+	d, err := Decide(t.Context(), hub, leaseObj, nil, Options{Now: now.Time})
+	if err != nil || d.ClusterName != "high" {
+		t.Fatalf("got %+v err=%v", d, err)
+	}
+}
+
+func parseQty(s string) resource.Quantity {
+	return resource.MustParse(s)
 }
 
 func readyTarget(name string, labels map[string]string, max *int32, active int32) *platformv1alpha1.ClusterTarget {

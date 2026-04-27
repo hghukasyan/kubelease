@@ -6,6 +6,7 @@ resources:
 - bases/platform.kubelease.io_environmentleasepolicies.yaml
 - bases/platform.kubelease.io_clustertargets.yaml
 - bases/platform.kubelease.io_environmenttemplates.yaml
+- bases/platform.kubelease.io_clustercapacityledgers.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

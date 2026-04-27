@@ -153,6 +153,10 @@ func (r *EnvironmentLeaseReconciler) continueSuspend(
 		}
 	}
 
+	if err := r.suspendReservation(ctx, leaseObj); err != nil {
+		return true, ctrl.Result{}, fmt.Errorf("release suspended reservation resources: %w", err)
+	}
+
 	now := metav1.NewTime(r.now())
 	if leaseObj.Status.Suspension.StartedAt != nil {
 		metrics.SuspensionDuration.Observe(r.now().Sub(leaseObj.Status.Suspension.StartedAt.Time).Seconds())
@@ -211,6 +215,17 @@ func (r *EnvironmentLeaseReconciler) beginResume(
 ) (bool, ctrl.Result, error) {
 	if leaseObj.Status.Suspension == nil || len(leaseObj.Status.Suspension.Workloads) == 0 {
 		return r.finishResume(leaseObj, idleTTL, nil)
+	}
+	if err := r.revalidateResumeCapacity(ctx, leaseObj); err != nil {
+		metrics.ResumeFailuresTotal.Inc()
+		msg := err.Error()
+		lease.MarkSuspended(leaseObj, lease.IsExpiringWindow(leaseObj, r.now()), msg)
+		lease.SetCondition(leaseObj, platformv1alpha1.ConditionDegraded, metav1.ConditionTrue,
+			platformv1alpha1.ReasonResumeCapacityInsufficient, msg)
+		if r.Recorder != nil {
+			r.Recorder.Event(leaseObj, corev1.EventTypeWarning, eventLeaseResuming, msg)
+		}
+		return true, ctrl.Result{RequeueAfter: suspendedDriftRequeue}, nil
 	}
 	if leaseObj.Status.Phase != platformv1alpha1.LeasePhaseResuming {
 		now := metav1.NewTime(r.now())
@@ -286,6 +301,8 @@ func (r *EnvironmentLeaseReconciler) persistLeaseStatus(ctx context.Context, lea
 	cluster := leaseObj.Status.Cluster
 	ns := leaseObj.Status.Namespace
 	nsUID := leaseObj.Status.NamespaceUID
+	placementStatus := leaseObj.Status.Placement
+	reservation := leaseObj.Status.Reservation
 	if err := r.Status().Update(ctx, leaseObj); err != nil {
 		return err
 	}
@@ -300,6 +317,8 @@ func (r *EnvironmentLeaseReconciler) persistLeaseStatus(ctx context.Context, lea
 	}
 	leaseObj.Status.Namespace = ns
 	leaseObj.Status.NamespaceUID = nsUID
+	leaseObj.Status.Placement = placementStatus
+	leaseObj.Status.Reservation = reservation
 	return nil
 }
 

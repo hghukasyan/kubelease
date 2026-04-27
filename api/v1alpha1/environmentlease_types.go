@@ -131,6 +131,10 @@ const (
 	ReasonTemplateSnapshotTooLarge    = "TemplateSnapshotTooLarge"
 	ReasonOverrideRejected            = "OverrideRejected"
 	ReasonNoTemplate                  = "NoTemplate"
+	ReasonCapacityExhausted           = "CapacityExhausted"
+	ReasonCapacityStale               = "CapacityStale"
+	ReasonReservationFailed           = "ReservationFailed"
+	ReasonResumeCapacityInsufficient  = "ResumeCapacityInsufficient"
 )
 
 // CleanupMode controls finalizer behavior when remote cleanup cannot complete.
@@ -180,6 +184,24 @@ type ClusterStatus struct {
 	RemoteIdentity string `json:"remoteIdentity,omitempty"`
 }
 
+// PlacementStrategy selects how eligible ClusterTargets are scored.
+// Empty preserves the historical StableHash behavior.
+// +kubebuilder:validation:Enum=StableHash;Balanced;LeastAllocated;Weighted;RegionPreferred
+type PlacementStrategy string
+
+const (
+	// PlacementStrategyStableHash spreads leases by hashing lease UID among matches.
+	PlacementStrategyStableHash PlacementStrategy = "StableHash"
+	// PlacementStrategyBalanced prefers targets with the most remaining estimated headroom.
+	PlacementStrategyBalanced PlacementStrategy = "Balanced"
+	// PlacementStrategyLeastAllocated prefers the lowest estimated utilization.
+	PlacementStrategyLeastAllocated PlacementStrategy = "LeastAllocated"
+	// PlacementStrategyWeighted multiplies remaining headroom by ClusterTarget weight.
+	PlacementStrategyWeighted PlacementStrategy = "Weighted"
+	// PlacementStrategyRegionPreferred prefers a region, then remaining headroom.
+	PlacementStrategyRegionPreferred PlacementStrategy = "RegionPreferred"
+)
+
 // PlacementSpec selects a ClusterTarget via label selectors.
 // Mutually exclusive with clusterRef.
 type PlacementSpec struct {
@@ -187,6 +209,16 @@ type PlacementSpec struct {
 	// with kubelease.io/* keys; spec.labels are also considered).
 	// +optional
 	Selector *metav1.LabelSelector `json:"selector,omitempty"`
+
+	// Strategy scores eligible targets after hard constraints are applied.
+	// When omitted, StableHash is used for backward compatibility.
+	// +optional
+	Strategy PlacementStrategy `json:"strategy,omitempty"`
+
+	// PreferredRegion is used by RegionPreferred. Compared against
+	// ClusterTarget labels kubelease.io/region or region.
+	// +optional
+	PreferredRegion string `json:"preferredRegion,omitempty"`
 }
 
 // ExpirationReason explains why a lease reached effective expiration.
@@ -572,6 +604,74 @@ type EnvironmentLeaseStatus struct {
 	// Nil when the lease has no templateRef.
 	// +optional
 	ResolvedTemplate *ResolvedTemplateStatus `json:"resolvedTemplate,omitempty"`
+
+	// Placement records the last placement decision for explainability.
+	// +optional
+	Placement *PlacementDecisionStatus `json:"placement,omitempty"`
+
+	// Reservation records the capacity reservation held for this lease.
+	// +optional
+	Reservation *ReservationStatus `json:"reservation,omitempty"`
+}
+
+// PlacementCandidateStatus is one scored or rejected cluster in a placement report.
+type PlacementCandidateStatus struct {
+	// Name is the ClusterTarget name or "local".
+	Name string `json:"name"`
+
+	// Score is the strategy score. Higher is better. Zero when rejected.
+	// +optional
+	Score int64 `json:"score,omitempty"`
+
+	// Rejected is true when a hard constraint excluded this cluster.
+	// +optional
+	Rejected bool `json:"rejected,omitempty"`
+
+	// Reason explains rejection or scoring context.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+}
+
+// PlacementDecisionStatus is a bounded explainability snapshot.
+type PlacementDecisionStatus struct {
+	// Strategy is the scoring strategy used.
+	// +optional
+	Strategy PlacementStrategy `json:"strategy,omitempty"`
+
+	// Selected is the chosen cluster name.
+	// +optional
+	Selected string `json:"selected,omitempty"`
+
+	// Reason explains the selection or pending outcome.
+	// +optional
+	Reason string `json:"reason,omitempty"`
+
+	// Candidates lists accepted clusters with scores (bounded).
+	// +optional
+	Candidates []PlacementCandidateStatus `json:"candidates,omitempty"`
+
+	// Rejected lists clusters excluded by hard constraints (bounded).
+	// +optional
+	Rejected []PlacementCandidateStatus `json:"rejected,omitempty"`
+}
+
+// ReservationStatus is the lease-side view of a ClusterCapacityLedger entry.
+type ReservationStatus struct {
+	// Cluster is the cluster holding the reservation.
+	// +optional
+	Cluster string `json:"cluster,omitempty"`
+
+	// Phase is Reserved, Committed, or Suspended.
+	// +optional
+	Phase string `json:"phase,omitempty"`
+
+	// CPU is the reserved CPU request estimate.
+	// +optional
+	CPU string `json:"cpu,omitempty"`
+
+	// Memory is the reserved memory request estimate.
+	// +optional
+	Memory string `json:"memory,omitempty"`
 }
 
 // SuspendedWorkload records one opted-in Deployment captured before scale-down.

@@ -104,6 +104,11 @@ spec:
                   target matching this selector. When a lease omits both clusterRef and
                   placement, this selector is used as the default placement.
                 properties:
+                  preferredRegion:
+                    description: |-
+                      PreferredRegion is used by RegionPreferred. Compared against
+                      ClusterTarget labels kubelease.io/region or region.
+                    type: string
                   selector:
                     description: |-
                       Selector matches ClusterTarget scheduling labels (prefer metadata.labels
@@ -152,6 +157,17 @@ spec:
                         type: object
                     type: object
                     x-kubernetes-map-type: atomic
+                  strategy:
+                    description: |-
+                      Strategy scores eligible targets after hard constraints are applied.
+                      When omitted, StableHash is used for backward compatibility.
+                    enum:
+                    - StableHash
+                    - Balanced
+                    - LeastAllocated
+                    - Weighted
+                    - RegionPreferred
+                    type: string
                 type: object
               quota:
                 description: Quota configures hard ceilings for lease quota.

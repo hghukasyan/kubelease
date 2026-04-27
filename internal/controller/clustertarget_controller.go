@@ -37,6 +37,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/hghukasyan/kubelease/api/v1alpha1"
+	"github.com/hghukasyan/kubelease/internal/capacity"
 	"github.com/hghukasyan/kubelease/internal/identity"
 	"github.com/hghukasyan/kubelease/internal/metrics"
 	"github.com/hghukasyan/kubelease/internal/placement"
@@ -207,6 +208,7 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 			Message:            err.Error(),
 			ObservedGeneration: target.Generation,
 		})
+		r.markCapacityStale(target, err.Error())
 		target.Status.ObservedGeneration = target.Generation
 		if err := r.Status().Update(ctx, target); err != nil {
 			return ctrl.Result{}, err
@@ -273,20 +275,24 @@ func (r *ClusterTargetReconciler) reconcileHealth(ctx context.Context, target *p
 		Message:            "Healthy",
 		ObservedGeneration: target.Generation,
 	})
-	r.refreshCapacity(ctx, target)
+	r.refreshCapacity(ctx, target, cl)
 	target.Status.ObservedGeneration = target.Generation
 	if err := r.Status().Update(ctx, target); err != nil {
 		return ctrl.Result{}, err
 	}
 	metrics.ClusterHealth.WithLabelValues(target.Name).Set(1)
-	return ctrl.Result{RequeueAfter: clusterTargetHealthAfter}, nil
+	requeue := target.Spec.RefreshInterval()
+	if requeue <= 0 || requeue > clusterTargetHealthAfter {
+		requeue = clusterTargetHealthAfter
+	}
+	return ctrl.Result{RequeueAfter: requeue}, nil
 }
 
-func (r *ClusterTargetReconciler) refreshCapacity(ctx context.Context, target *platformv1alpha1.ClusterTarget) {
+func (r *ClusterTargetReconciler) refreshCapacity(ctx context.Context, target *platformv1alpha1.ClusterTarget, remoteClient client.Client) {
 	active := int32(0)
+	suspended := int32(0)
 	var list platformv1alpha1.EnvironmentLeaseList
 	if err := r.List(ctx, &list, client.MatchingFields{placement.StatusClusterNameIndex: target.Name}); err != nil {
-		// Fallback soft count without index.
 		counts, err := placement.CountActiveLeases(ctx, r.Client)
 		if err == nil {
 			active = counts[target.Name]
@@ -296,14 +302,54 @@ func (r *ClusterTargetReconciler) refreshCapacity(ctx context.Context, target *p
 			l := &list.Items[i]
 			if l.DeletionTimestamp.IsZero() && l.Status.Phase != platformv1alpha1.LeasePhaseExpired {
 				active++
+				if l.Status.Phase == platformv1alpha1.LeasePhaseSuspended {
+					suspended++
+				}
 			}
 		}
 	}
-	cap := &platformv1alpha1.ClusterCapacityStatus{ActiveLeases: active}
-	if target.Spec.MaxActiveLeases != nil {
-		cap.MaxLeases = target.Spec.MaxActiveLeases
+
+	prev := target.Status.Capacity
+	capStatus := &platformv1alpha1.ClusterCapacityStatus{ActiveLeases: active, SuspendedLeases: suspended}
+	if prev != nil {
+		*capStatus = *prev
+		capStatus.ActiveLeases = active
+		capStatus.SuspendedLeases = suspended
 	}
-	target.Status.Capacity = cap
+	if target.Spec.MaxActiveLeases != nil {
+		capStatus.MaxLeases = target.Spec.MaxActiveLeases
+	}
+
+	now := time.Now().UTC()
+	if remoteClient != nil {
+		snap, err := capacity.Discover(ctx, remoteClient, now)
+		if err != nil {
+			capStatus.TelemetryError = err.Error()
+			capStatus.Stale = true
+			capStatus.SchedulabilityGuaranteed = false
+		} else {
+			capacity.ApplyToStatus(capStatus, snap, now, target.Spec.StaleAfter())
+		}
+	} else {
+		capStatus.Stale = true
+	}
+
+	if totals, err := capacity.LoadTotals(ctx, r.Client, target.Name); err == nil {
+		cpu := totals.PendingCPU.DeepCopy()
+		mem := totals.PendingMemory.DeepCopy()
+		capStatus.ReservedCPU = &cpu
+		capStatus.ReservedMemory = &mem
+	}
+	target.Status.Capacity = capStatus
+}
+
+func (r *ClusterTargetReconciler) markCapacityStale(target *platformv1alpha1.ClusterTarget, msg string) {
+	if target.Status.Capacity == nil {
+		target.Status.Capacity = &platformv1alpha1.ClusterCapacityStatus{}
+	}
+	target.Status.Capacity.Stale = true
+	target.Status.Capacity.TelemetryError = msg
+	target.Status.Capacity.SchedulabilityGuaranteed = false
 }
 
 func refreshClusterTargetMetrics(ctx context.Context, c client.Client) {

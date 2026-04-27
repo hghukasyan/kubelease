@@ -63,6 +63,38 @@ spec:
             description: ClusterTargetSpec defines a remote Kubernetes cluster that
               may host leased environments.
             properties:
+              capacityBudget:
+                description: |-
+                  CapacityBudget optionally caps estimated CPU and memory that KubeLease
+                  environments may reserve on this target. This is not a scheduler guarantee.
+                properties:
+                  maxCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: MaxCPU is the maximum estimated CPU requests that
+                      may be reserved.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  maxMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: MaxMemory is the maximum estimated memory requests
+                      that may be reserved.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                type: object
+              capacityRefreshInterval:
+                description: |-
+                  CapacityRefreshInterval is how often the controller refreshes node/pod
+                  telemetry for this target. Defaults to 30s when unset.
+                type: string
+              capacityStaleAfter:
+                description: |-
+                  CapacityStaleAfter marks telemetry stale when older than this duration.
+                  Defaults to 90s when unset. Capacity-aware strategies reject stale targets.
+                type: string
               clientBurst:
                 description: |-
                   ClientBurst overrides the default remote client burst for this target.
@@ -123,10 +155,19 @@ spec:
                 type: object
               maxActiveLeases:
                 description: |-
-                  MaxActiveLeases is a soft capacity ceiling for placement.
-                  Counts are best-effort (not transactional); races may slightly exceed this.
+                  MaxActiveLeases is the environment budget for this target.
+                  Placement reservations enforce this ceiling with optimistic concurrency.
+                  Suspended environments still occupy a lease slot.
                 format: int32
                 minimum: 0
+                type: integer
+              placementWeight:
+                description: |-
+                  PlacementWeight is used by the Weighted placement strategy.
+                  Defaults to 100 when unset. Higher weight attracts more new placements.
+                format: int32
+                maximum: 10000
+                minimum: 1
                 type: integer
             required:
             - credentials
@@ -140,14 +181,86 @@ spec:
                 properties:
                   activeLeases:
                     description: |-
-                      ActiveLeases is the soft count of EnvironmentLeases with status.cluster.name
-                      equal to this target (best-effort).
+                      ActiveLeases is the count of non-expired EnvironmentLeases placed here,
+                      including Suspended environments (they still occupy a lease slot).
                     format: int32
                     type: integer
+                  allocatableCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: AllocatableCPU is the sum of Ready node allocatable
+                      CPU.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  allocatableMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: AllocatableMemory is the sum of Ready node allocatable
+                      memory.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
                   maxLeases:
                     description: MaxLeases mirrors Spec.MaxActiveLeases when set.
                     format: int32
                     type: integer
+                  observedAt:
+                    description: ObservedAt is when resource telemetry was last successfully
+                      collected.
+                    format: date-time
+                    type: string
+                  requestedCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      RequestedCPU is the sum of non-terminal Pod CPU requests.
+                      Suspended environments that scaled to zero no longer contribute.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  requestedMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: RequestedMemory is the sum of non-terminal Pod memory
+                      requests.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  reservedCPU:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: |-
+                      ReservedCPU is CPU held by ClusterCapacityLedger reservations that are
+                      not yet visible as Pod requests (phase=Reserved).
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  reservedMemory:
+                    anyOf:
+                    - type: integer
+                    - type: string
+                    description: ReservedMemory is memory held by pending ledger reservations.
+                    pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                    x-kubernetes-int-or-string: true
+                  schedulabilityGuaranteed:
+                    description: |-
+                      SchedulabilityGuaranteed is always false. Capacity is an estimate used for
+                      placement scoring, not a substitute for the Kubernetes scheduler.
+                    type: boolean
+                  stale:
+                    description: Stale is true when telemetry is missing or older
+                      than capacityStaleAfter.
+                    type: boolean
+                  suspendedLeases:
+                    description: SuspendedLeases is the count of Suspended environments
+                      on this target.
+                    format: int32
+                    type: integer
+                  telemetryError:
+                    description: TelemetryError records the last discovery failure
+                      without clearing prior samples.
+                    type: string
                 type: object
               conditions:
                 description: Conditions represent the latest available observations

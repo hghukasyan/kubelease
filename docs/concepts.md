@@ -23,6 +23,8 @@ placement constraints. Referenced via `spec.policyRef`.
 Registers a remote Kubernetes cluster (credentials via Secret `secretRef`).
 Leases place onto a target with `spec.clusterRef` or `spec.placement.selector`.
 Omitting both uses the local (control) cluster.
+Capacity-aware placement can score Ready targets by estimated remaining
+resources. See [capacity-aware placement](capacity-aware-placement.md).
 
 ## Phases
 

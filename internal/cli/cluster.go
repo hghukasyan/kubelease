@@ -37,9 +37,105 @@ func newClusterCommand(gf *GlobalFlags) *cobra.Command {
 	}
 	cmd.AddCommand(newClusterListCommand(gf))
 	cmd.AddCommand(newClusterGetCommand(gf))
+	cmd.AddCommand(newClusterCapacityCommand(gf))
 	cmd.AddCommand(newClusterDisableCommand(gf))
 	cmd.AddCommand(newClusterDrainCommand(gf))
 	return cmd
+}
+
+func newClusterCapacityCommand(gf *GlobalFlags) *cobra.Command {
+	return &cobra.Command{
+		Use:   "capacity",
+		Short: "Show estimated cluster capacity and lease occupancy",
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			c, err := newClient(gf)
+			if err != nil {
+				return err
+			}
+			return runClusterCapacity(cmd.Context(), c, gf)
+		},
+	}
+}
+
+func runClusterCapacity(ctx context.Context, c client.Client, gf *GlobalFlags) error {
+	var targets platformv1alpha1.ClusterTargetList
+	if err := c.List(ctx, &targets); err != nil {
+		return err
+	}
+	var ledgers platformv1alpha1.ClusterCapacityLedgerList
+	_ = c.List(ctx, &ledgers)
+
+	if isMachineOutput(gf.Output) {
+		return printObject(&targets, gf.Output)
+	}
+
+	w := tabwriter.NewWriter(os.Stdout, 0, 8, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "CLUSTER\tREADY\tACTIVE\tSUSPENDED\tALLOC CPU\tREQ CPU\tALLOC MEM\tREQ MEM\tSTALE\tRESERVED")
+	localPrinted := false
+	for i := range ledgers.Items {
+		l := &ledgers.Items[i]
+		if l.Spec.ClusterName != platformv1alpha1.LocalClusterName && l.Name != platformv1alpha1.LocalClusterName {
+			continue
+		}
+		printCapacityRow(w, "local", readyLabel(true), l.Status.Capacity, l.Status.ReservedLeases)
+		localPrinted = true
+	}
+	if !localPrinted {
+		printCapacityRow(w, "local", "-", nil, 0)
+	}
+	for i := range targets.Items {
+		t := &targets.Items[i]
+		ready := readyLabel(meta.IsStatusConditionTrue(t.Status.Conditions, platformv1alpha1.ClusterTargetConditionReady))
+		reserved := int32(0)
+		for j := range ledgers.Items {
+			if ledgers.Items[j].Spec.ClusterName == t.Name || ledgers.Items[j].Name == t.Name {
+				reserved = ledgers.Items[j].Status.ReservedLeases
+			}
+		}
+		printCapacityRow(w, t.Name, ready, t.Status.Capacity, reserved)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintln(os.Stdout)
+	_, _ = fmt.Fprintln(os.Stdout, "Capacity is estimated from Node allocatable and Pod requests.")
+	_, _ = fmt.Fprintln(os.Stdout, "It does not guarantee that the Kubernetes scheduler can place future Pods.")
+	return nil
+}
+
+func readyLabel(ready bool) string {
+	if ready {
+		return "True"
+	}
+	return "False"
+}
+
+func printCapacityRow(w *tabwriter.Writer, name, ready string, cap *platformv1alpha1.ClusterCapacityStatus, reserved int32) {
+	active, suspended := int32(0), int32(0)
+	allocCPU, reqCPU, allocMem, reqMem, stale := "-", "-", "-", "-", "unknown"
+	if cap != nil {
+		active = cap.ActiveLeases
+		suspended = cap.SuspendedLeases
+		if cap.AllocatableCPU != nil {
+			allocCPU = cap.AllocatableCPU.String()
+		}
+		if cap.RequestedCPU != nil {
+			reqCPU = cap.RequestedCPU.String()
+		}
+		if cap.AllocatableMemory != nil {
+			allocMem = cap.AllocatableMemory.String()
+		}
+		if cap.RequestedMemory != nil {
+			reqMem = cap.RequestedMemory.String()
+		}
+		if cap.Stale {
+			stale = "true"
+		} else if cap.ObservedAt != nil {
+			stale = "false"
+		}
+	}
+	_, _ = fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\t%d\n",
+		name, ready, active, suspended, allocCPU, reqCPU, allocMem, reqMem, stale, reserved)
 }
 
 func newClusterListCommand(gf *GlobalFlags) *cobra.Command {
@@ -93,10 +189,7 @@ func runClusterList(ctx context.Context, c client.Client, gf *GlobalFlags) error
 	_, _ = fmt.Fprintln(w, "NAME\tREADY\tENABLED\tREGION\tACTIVE LEASES")
 	for i := range list.Items {
 		t := &list.Items[i]
-		ready := "False"
-		if meta.IsStatusConditionTrue(t.Status.Conditions, platformv1alpha1.ClusterTargetConditionReady) {
-			ready = "True"
-		}
+		ready := readyLabel(meta.IsStatusConditionTrue(t.Status.Conditions, platformv1alpha1.ClusterTargetConditionReady))
 		region := t.SchedulingLabels()["kubelease.io/region"]
 		if region == "" {
 			region = t.SchedulingLabels()["region"]
@@ -119,10 +212,7 @@ func runClusterGet(ctx context.Context, c client.Client, gf *GlobalFlags, name s
 		return printObject(target, gf.Output)
 	}
 
-	ready := "False"
-	if meta.IsStatusConditionTrue(target.Status.Conditions, platformv1alpha1.ClusterTargetConditionReady) {
-		ready = "True"
-	}
+	ready := readyLabel(meta.IsStatusConditionTrue(target.Status.Conditions, platformv1alpha1.ClusterTargetConditionReady))
 	fmt.Printf("Name:               %s\n", target.Name)
 	fmt.Printf("Ready:              %s\n", ready)
 	fmt.Printf("Enabled:            %t\n", target.Spec.IsEnabled())

@@ -63,11 +63,11 @@ test: manifests generate fmt vet setup-envtest ## Run unit + envtest suites.
 
 .PHONY: test-unit
 test-unit: ## Run unit tests only (no envtest).
-	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
+	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/capacity/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
 
 .PHONY: test-race
 test-race: ## Run unit tests with the race detector.
-	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
+	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/capacity/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
 
 .PHONY: test-integration
 test-integration: manifests generate setup-envtest ## Run envtest controller tests.
@@ -113,6 +113,14 @@ test-smoke: ## Kind smoke test (requires kind cluster + docker)
 .PHONY: test-templates-e2e
 test-templates-e2e: ## Isolated Kind E2E for environment templates
 	./hack/kind-template-e2e.sh
+
+.PHONY: test-capacity-e2e
+test-capacity-e2e: ## Isolated Kind E2E for capacity-aware placement
+	./hack/kind-capacity-e2e.sh
+
+.PHONY: bench-placement
+bench-placement: ## Benchmark placement decisions for 10/100/1000 clusters
+	go test ./internal/placement/ -bench='BenchmarkDecide' -benchmem -count=1 -timeout=10m
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes

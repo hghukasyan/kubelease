@@ -93,6 +93,7 @@ kubectl kubelease list
 | 📋 **Policy controls** | Enforce TTL caps, quotas, NetworkPolicy, and placement rules |
 | 🧱 **Environment templates** | Approved blueprints instantiated by developers and CI |
 | 🌐 **Multi-cluster** | Place environments on registered `ClusterTarget` clusters |
+| 📐 **Capacity-aware placement** | Estimated CPU/memory discovery, scored strategies, and reserved environment budgets |
 | 🐙 **GitHub integration** | Create/expire leases from pull request lifecycle events |
 | 📊 **Observable** | Prometheus metrics, Kubernetes Events, structured status Conditions |
 
@@ -279,6 +280,7 @@ Details: [docs/installation.md](docs/installation.md).
 | [Policies](docs/policies.md) | Platform guards |
 | [Environment templates](docs/environment-templates.md) | Reusable blueprints and resolution |
 | [Multi-cluster](docs/multicluster.md) | ClusterTarget + placement |
+| [Capacity-aware placement](docs/capacity-aware-placement.md) | Discovery, scoring, reservations |
 | [GitHub](docs/github-integration.md) | PR webhooks |
 | [Webhooks](docs/webhook-integration.md) | Generic HTTP source |
 | [Observability](docs/observability.md) | Metrics & Events |

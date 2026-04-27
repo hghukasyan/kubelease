@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/tools/clientcmd"
@@ -84,7 +85,9 @@ var _ = Describe("Multi-cluster EnvironmentLease", func() {
 
 	It("provisions Namespace via ClusterTarget using kubeconfig (same API as remote)", func() {
 		secretNS := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kubelease-creds"}}
-		Expect(k8sClient.Create(ctx, secretNS)).To(Succeed())
+		if err := k8sClient.Create(ctx, secretNS); err != nil {
+			Expect(apierrors.IsAlreadyExists(err)).To(BeTrue())
+		}
 
 		secret := &corev1.Secret{
 			ObjectMeta: metav1.ObjectMeta{Name: "dev-east-kubeconfig", Namespace: "kubelease-creds"},

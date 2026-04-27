@@ -42,6 +42,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	platformv1alpha1 "github.com/hghukasyan/kubelease/api/v1alpha1"
+	"github.com/hghukasyan/kubelease/internal/capacity"
 	"github.com/hghukasyan/kubelease/internal/identity"
 	"github.com/hghukasyan/kubelease/internal/lease"
 	"github.com/hghukasyan/kubelease/internal/metrics"
@@ -101,6 +102,7 @@ func (r *EnvironmentLeaseReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmentleasepolicies,verbs=get;list;watch
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmenttemplates,verbs=get;list;watch
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=clustertargets,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.kubelease.io,resources=clustercapacityledgers,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=limitranges,verbs=get;list;watch;create;update;patch;delete
@@ -299,6 +301,8 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		if err := r.Status().Update(ctx, leaseObj); err != nil {
 			return ctrl.Result{}, fmt.Errorf("persist status.cluster: %w", err)
 		}
+		placementStatus := leaseObj.Status.Placement
+		reservation := leaseObj.Status.Reservation
 		if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
 			return ctrl.Result{}, err
 		}
@@ -306,6 +310,8 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		leaseObj.Status.Effective = resolved.ToEffectiveStatus()
 		leaseObj.Status.Cluster = &clusterStatus
 		leaseObj.Status.Cluster.Name = sess.Name
+		leaseObj.Status.Placement = placementStatus
+		leaseObj.Status.Reservation = reservation
 	}
 
 	// Avoid Failed↔Provisioning flap: only mark provisioning when not already Failed
@@ -326,10 +332,16 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		r.observeOp(sess, "create", err)
 		lease.MarkFailed(leaseObj, platformv1alpha1.ReasonNamespaceCreationFailed, err.Error())
 		metrics.ProvisionFailuresTotal.Inc()
+		if leaseObj.Status.Namespace == "" {
+			_ = r.releaseReservation(ctx, leaseObj)
+		}
 		return ctrl.Result{}, err
 	}
 	r.observeOp(sess, "create", nil)
 	if err := r.persistNamespaceIdentity(ctx, sess, leaseObj, resolved, clusterStatus, nsName); err != nil {
+		return ctrl.Result{}, err
+	}
+	if err := r.commitReservation(ctx, leaseObj); err != nil {
 		return ctrl.Result{}, err
 	}
 	if created {
@@ -433,6 +445,8 @@ func (r *EnvironmentLeaseReconciler) resolveTargetSessionForProvision(
 	}
 	decision, err := placement.Decide(ctx, r.Client, leaseObj, pol, placement.Options{
 		ActiveLeaseCounts: counts,
+		Now:               r.now(),
+		Demand:            capacity.DemandFromLease(leaseObj),
 	})
 	if err != nil {
 		if strings.Contains(err.Error(), platformv1alpha1.ReasonPolicyViolation) {
@@ -443,12 +457,17 @@ func (r *EnvironmentLeaseReconciler) resolveTargetSessionForProvision(
 		}
 		return nil, nil, err
 	}
+	leaseObj.Status.Placement = placement.StatusFromDecision(decision)
 	if decision.Pending {
 		metrics.PlacementFailuresTotal.Inc()
 		lease.MarkPending(leaseObj, platformv1alpha1.ReasonNoMatchingCluster, decision.Message)
 		lease.SetCondition(leaseObj, platformv1alpha1.ConditionTargetClusterReady, metav1.ConditionFalse,
 			platformv1alpha1.ReasonNoMatchingCluster, decision.Message)
 		return nil, &ctrl.Result{RequeueAfter: targetUnavailableAfter}, nil
+	}
+
+	if result, err := r.reserveForDecision(ctx, leaseObj, decision); result != nil || err != nil {
+		return nil, result, err
 	}
 
 	if r.Outages != nil {
@@ -762,13 +781,23 @@ func (r *EnvironmentLeaseReconciler) reconcileExpired(
 	if firstExpiry && r.Recorder != nil {
 		r.Recorder.Event(leaseObj, corev1.EventTypeNormal, eventCleanupCompleted, "Cleanup completed")
 	}
-	if err := r.removeLeaseFinalizer(ctx, leaseObj); err != nil {
-		return ctrl.Result{}, fmt.Errorf("remove finalizer: %w", err)
+	if err := r.finishCleanup(ctx, leaseObj); err != nil {
+		return ctrl.Result{}, err
 	}
 	if err := r.Delete(ctx, leaseObj); err != nil && !apierrors.IsNotFound(err) {
 		return ctrl.Result{}, fmt.Errorf("delete expired lease: %w", err)
 	}
 	return ctrl.Result{}, nil
+}
+
+func (r *EnvironmentLeaseReconciler) finishCleanup(ctx context.Context, leaseObj *platformv1alpha1.EnvironmentLease) error {
+	if err := r.releaseReservation(ctx, leaseObj); err != nil {
+		return fmt.Errorf("release capacity reservation: %w", err)
+	}
+	if err := r.removeLeaseFinalizer(ctx, leaseObj); err != nil {
+		return fmt.Errorf("remove finalizer: %w", err)
+	}
+	return nil
 }
 
 func (r *EnvironmentLeaseReconciler) reconcileDelete(
@@ -852,8 +881,8 @@ func (r *EnvironmentLeaseReconciler) reconcileDelete(
 		r.Recorder.Event(leaseObj, corev1.EventTypeNormal, eventCleanupCompleted, "Cleanup completed")
 	}
 
-	if err := r.removeLeaseFinalizer(ctx, leaseObj); err != nil {
-		return ctrl.Result{}, fmt.Errorf("remove finalizer: %w", err)
+	if err := r.finishCleanup(ctx, leaseObj); err != nil {
+		return ctrl.Result{}, err
 	}
 	return ctrl.Result{}, nil
 }

@@ -13,7 +13,8 @@ There is no Homebrew formula yet. Do not document `brew install` until a tap exi
 
 ## CRDs
 
-Always install CRDs before the controller, including `EnvironmentTemplate`:
+Always install CRDs before the controller, including `EnvironmentTemplate` and
+`ClusterCapacityLedger`:
 
 ```bash
 make install

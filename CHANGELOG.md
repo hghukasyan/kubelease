@@ -12,6 +12,11 @@ for 1.0.
 
 ### Added
 
+- Capacity-aware multi-cluster placement: cluster telemetry, Balanced /
+  LeastAllocated / Weighted / RegionPreferred strategies, ClusterCapacityLedger
+  reservations, hibernation capacity accounting, and CLI commands
+  `kubectl kubelease cluster capacity` and `kubectl kubelease placement explain`.
+  See `docs/capacity-aware-placement.md` and `docs/adr/0003-capacity-aware-placement.md`.
 - EnvironmentTemplate CRD, `EnvironmentLease.spec.templateRef`, deterministic
   configuration resolution, immutable resolved snapshots, CLI template
   commands, and `kubectl kubelease create --template`. See

@@ -28,6 +28,8 @@ rules:
 - apiGroups:
   - ""
   resources:
+  - nodes
+  - pods
   - secrets
   verbs:
   - get
@@ -84,6 +86,7 @@ rules:
 - apiGroups:
   - platform.kubelease.io
   resources:
+  - clustercapacityledgers
   - clustertargets
   - environmentleases
   verbs:
@@ -97,18 +100,19 @@ rules:
 - apiGroups:
   - platform.kubelease.io
   resources:
-  - clustertargets/finalizers
-  - environmentleases/finalizers
-  verbs:
-  - update
-- apiGroups:
-  - platform.kubelease.io
-  resources:
+  - clustercapacityledgers/status
   - clustertargets/status
   - environmentleases/status
   verbs:
   - get
   - patch
+  - update
+- apiGroups:
+  - platform.kubelease.io
+  resources:
+  - clustertargets/finalizers
+  - environmentleases/finalizers
+  verbs:
   - update
 - apiGroups:
   - platform.kubelease.io

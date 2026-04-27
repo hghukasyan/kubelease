@@ -84,10 +84,11 @@ provisioning: `Ready=False` / `TargetClusterUnavailable`.
 Hashing spreads load across matches while remaining deterministic for a lease.
 Sorted-first would pile onto the alphabetically first target.
 
-### Soft capacity
+### Environment budgets
 
-`maxActiveLeases` / `status.capacity.activeLeases` are **soft**. Concurrent
-reconciles can race past the ceiling — do not treat them as hard admission.
+`maxActiveLeases` is enforced with `ClusterCapacityLedger` reservations for
+remote placement. See [capacity-aware placement](capacity-aware-placement.md).
+Capacity telemetry is estimated and does not guarantee Pod schedulability.
 
 ### Policy
 

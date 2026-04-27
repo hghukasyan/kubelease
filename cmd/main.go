@@ -241,6 +241,20 @@ func main() {
 		setupLog.Error(err, "unable to create controller", "controller", "ClusterTarget")
 		os.Exit(1)
 	}
+	if err = (&controller.ClusterCapacityReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "unable to create controller", "controller", "ClusterCapacityLedger")
+		os.Exit(1)
+	}
+	if err := mgr.Add(&controller.LocalCapacityRunnable{
+		Client:   mgr.GetClient(),
+		Interval: platformv1alpha1.DefaultCapacityRefreshInterval,
+	}); err != nil {
+		setupLog.Error(err, "unable to add local capacity refresher")
+		os.Exit(1)
+	}
 	// +kubebuilder:scaffold:builder
 
 	if metricsCertWatcher != nil {
