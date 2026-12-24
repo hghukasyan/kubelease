@@ -63,11 +63,11 @@ test: manifests generate fmt vet setup-envtest ## Run unit + envtest suites.
 
 .PHONY: test-unit
 test-unit: ## Run unit tests only (no envtest).
-	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./api/... ./examples/ -count=1
+	go test ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
 
 .PHONY: test-race
 test-race: ## Run unit tests with the race detector.
-	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./api/... ./examples/ -count=1
+	go test -race ./internal/lease/ ./internal/resources/ ./internal/cli/ ./internal/placement/ ./internal/remote/ ./internal/identity/ ./internal/sourcewebhook/ ./internal/policy/ ./internal/suspension/ ./internal/template/ ./api/... ./examples/ -count=1
 
 .PHONY: test-integration
 test-integration: manifests generate setup-envtest ## Run envtest controller tests.
@@ -109,6 +109,10 @@ verify: manifests generate fmt vet lint govulncheck ## Full Phase 3 verification
 .PHONY: test-smoke
 test-smoke: ## Kind smoke test (requires kind cluster + docker)
 	./hack/kind-smoke.sh
+
+.PHONY: test-templates-e2e
+test-templates-e2e: ## Isolated Kind E2E for environment templates
+	./hack/kind-template-e2e.sh
 
 .PHONY: lint-fix
 lint-fix: golangci-lint ## Run golangci-lint linter and perform fixes
