@@ -14,6 +14,8 @@ Examples (bounded label cardinality — no lease names or PR numbers):
 - `kubelease_warning_events_total`
 - `kubelease_source_events_total` / `kubelease_webhook_requests_total`
 - Multi-cluster metrics include a carefully bounded cluster label where applicable
+- Templates: `kubelease_template_resolutions_total{result=fresh|snapshot}` and
+  `kubelease_template_rejections_total{reason=...}` (bounded enums, never names)
 - Hibernation: `kubelease_suspended_environments`, suspend/resume latency,
   estimated released CPU/memory **requests** (not financial savings), and
   failure counters. See [hibernation](hibernation.md).

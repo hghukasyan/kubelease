@@ -7,6 +7,12 @@ The controller provisions a Namespace (and optional ResourceQuota, LimitRange,
 NetworkPolicy) on a target cluster, tracks TTL / idle expiry, and cleans up
 when the lease ends.
 
+## EnvironmentTemplate
+
+Cluster-scoped blueprint for approved environment defaults. Leases instantiate
+a template with `spec.templateRef`. Resolution is snapshotted so later template
+edits do not rewrite a provisioned environment. See [environment-templates](environment-templates.md).
+
 ## EnvironmentLeasePolicy
 
 Optional platform guardrails: max TTL, quotas, NetworkPolicy requirements,

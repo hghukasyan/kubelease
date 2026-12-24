@@ -18,6 +18,8 @@
 | SSRF | Integration service does not make outbound GitHub/API calls for PR lifecycle |
 | Event storms | Warning delivery ledger; first-expiry / first-delete event guards |
 | Destructive cleanup | Finalizer + ownership checks before Namespace delete |
+| Template policy bypass | Templates merge first; EnvironmentLeasePolicy remains authoritative |
+| Template access | Controller is read-only on templates; Restricted selectors fail closed; owner/team labels are not identity |
 
 ## RBAC split
 

@@ -14,6 +14,7 @@ helm upgrade --install kubelease charts/kubelease \
 
 - `controller.replicas` / `controller.leaderElection`
 - Separate webhook ServiceAccount + RBAC (**no Namespace delete**)
+- Controller may get/list/watch EnvironmentTemplates; it cannot create or mutate them
 - `webhook.ingress` for exposing `/v1/leases` and `/v1/github/hooks`
 - Non-root `securityContext`, probes, resource requests/limits
 

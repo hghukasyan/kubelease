@@ -1,0 +1,39 @@
+# Backend developer sandboxes with idle expiration and optional hibernation.
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentTemplate
+metadata:
+  name: backend-sandbox
+spec:
+  ttl: 24h
+  maxTTL: 72h
+  idleTTL: 4h
+  renewable: true
+  namespace:
+    generateName: sandbox-
+    labels:
+      environment: sandbox
+  quota:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+  networkPolicy:
+    defaultDeny: true
+  suspension:
+    idleAfter: 1h
+    resumeStrategy: OnActivity
+  allowedOverrides:
+    - ttl
+    - idleTTL
+    - owner
+    - namespace.name
+---
+apiVersion: platform.kubelease.io/v1alpha1
+kind: EnvironmentLease
+metadata:
+  name: hayk-sandbox
+spec:
+  templateRef:
+    name: backend-sandbox
+  owner:
+    name: hayk
+    team: payments

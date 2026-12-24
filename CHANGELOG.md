@@ -12,6 +12,10 @@ for 1.0.
 
 ### Added
 
+- EnvironmentTemplate CRD, `EnvironmentLease.spec.templateRef`, deterministic
+  configuration resolution, immutable resolved snapshots, CLI template
+  commands, and `kubectl kubelease create --template`. See
+  `docs/environment-templates.md` and `docs/adr/0002-environment-template-resolution.md`.
 - Opt-in hibernation and resume for EnvironmentLeases: suspend/resume CLI,
   replica snapshots, HPA/GitOps safety checks, crash recovery, metrics, and
   a Kind demo (`make demo-hibernation`). See `docs/hibernation.md` and
