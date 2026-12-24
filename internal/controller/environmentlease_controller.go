@@ -57,6 +57,7 @@ const (
 	remoteDriftRequeue     = 2 * time.Minute
 	indexStatusNamespace   = ".status.namespace"
 	indexPolicyRefName     = ".spec.policyRef.name"
+	indexTemplateRefName   = ".spec.templateRef.name"
 
 	eventEnvironmentReady = "EnvironmentProvisioned"
 	eventLeaseRenewed     = "LeaseRenewed"
@@ -98,6 +99,7 @@ func (r *EnvironmentLeaseReconciler) now() time.Time {
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmentleases/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmentleases/finalizers,verbs=update
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmentleasepolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=platform.kubelease.io,resources=environmenttemplates,verbs=get;list;watch
 // +kubebuilder:rbac:groups=platform.kubelease.io,resources=clustertargets,verbs=get;list;watch
 // +kubebuilder:rbac:groups="",resources=namespaces,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=resourcequotas,verbs=get;list;watch;create;update;patch;delete
@@ -160,6 +162,10 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		return ctrl.Result{}, nil
 	}
 
+	if stop, result, err := r.applyTemplateResolution(ctx, leaseObj, before); stop || err != nil {
+		return result, err
+	}
+
 	pol, err := r.fetchPolicy(ctx, leaseObj)
 	if err != nil {
 		reason := platformv1alpha1.ReasonPolicyNotFound
@@ -175,6 +181,8 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 	resolved, err := policy.Resolve(leaseObj.Spec, pol)
 	if err != nil {
 		lease.MarkFailed(leaseObj, platformv1alpha1.ReasonPolicyViolation, err.Error())
+		lease.SetCondition(leaseObj, platformv1alpha1.ConditionPolicyViolation, metav1.ConditionTrue,
+			platformv1alpha1.ReasonPolicyViolation, err.Error())
 		lease.EnsureObservedGeneration(leaseObj)
 		if patchErr := r.patchStatusIfChanged(ctx, leaseObj, before); patchErr != nil {
 			return ctrl.Result{}, patchErr
@@ -183,6 +191,8 @@ func (r *EnvironmentLeaseReconciler) Reconcile(ctx context.Context, req ctrl.Req
 		metrics.PolicyRejectionsTotal.Inc()
 		return ctrl.Result{}, nil
 	}
+	lease.SetCondition(leaseObj, platformv1alpha1.ConditionPolicyViolation, metav1.ConditionFalse,
+		platformv1alpha1.ReasonEnvironmentReady, "Effective configuration satisfies policy")
 	leaseObj.Status.Effective = resolved.ToEffectiveStatus()
 
 	_, renewalRejected, err := lease.EnsureTimestamps(leaseObj, resolved.TTL, resolved.MaxTTL, resolved.Renewable, r.now())
@@ -292,6 +302,7 @@ func (r *EnvironmentLeaseReconciler) reconcileActive(
 		if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
 			return ctrl.Result{}, err
 		}
+		r.reapplyResolvedSpec(leaseObj)
 		leaseObj.Status.Effective = resolved.ToEffectiveStatus()
 		leaseObj.Status.Cluster = &clusterStatus
 		leaseObj.Status.Cluster.Name = sess.Name
@@ -555,6 +566,7 @@ func (r *EnvironmentLeaseReconciler) persistNamespaceIdentity(
 	if err := r.Get(ctx, client.ObjectKeyFromObject(leaseObj), leaseObj); err != nil {
 		return err
 	}
+	r.reapplyResolvedSpec(leaseObj)
 	leaseObj.Status.Effective = resolved.ToEffectiveStatus()
 	leaseObj.Status.Cluster = &clusterStatus
 	leaseObj.Status.Cluster.Name = sess.Name
@@ -1321,6 +1333,21 @@ func (r *EnvironmentLeaseReconciler) SetupWithManager(mgr ctrl.Manager) error { 
 	if err := mgr.GetFieldIndexer().IndexField(
 		context.Background(),
 		&platformv1alpha1.EnvironmentLease{},
+		indexTemplateRefName,
+		func(obj client.Object) []string {
+			l := obj.(*platformv1alpha1.EnvironmentLease)
+			if l.Spec.TemplateRef == nil || l.Spec.TemplateRef.Name == "" {
+				return nil
+			}
+			return []string{l.Spec.TemplateRef.Name}
+		},
+	); err != nil {
+		return fmt.Errorf("index spec.templateRef.name: %w", err)
+	}
+
+	if err := mgr.GetFieldIndexer().IndexField(
+		context.Background(),
+		&platformv1alpha1.EnvironmentLease{},
 		indexPolicyRefName,
 		func(obj client.Object) []string {
 			l := obj.(*platformv1alpha1.EnvironmentLease)
@@ -1371,6 +1398,18 @@ func (r *EnvironmentLeaseReconciler) SetupWithManager(mgr ctrl.Manager) error { 
 		}
 		var list platformv1alpha1.EnvironmentLeaseList
 		if err := r.List(ctx, &list, client.MatchingFields{indexStatusNamespace: obj.GetName()}); err != nil {
+			return nil
+		}
+		reqs := make([]reconcile.Request, 0, len(list.Items))
+		for i := range list.Items {
+			reqs = append(reqs, reconcile.Request{NamespacedName: types.NamespacedName{Name: list.Items[i].Name}})
+		}
+		return reqs
+	})
+
+	mapTemplate := handler.EnqueueRequestsFromMapFunc(func(ctx context.Context, obj client.Object) []reconcile.Request {
+		var list platformv1alpha1.EnvironmentLeaseList
+		if err := r.List(ctx, &list, client.MatchingFields{indexTemplateRefName: obj.GetName()}); err != nil {
 			return nil
 		}
 		reqs := make([]reconcile.Request, 0, len(list.Items))
@@ -1445,6 +1484,7 @@ func (r *EnvironmentLeaseReconciler) SetupWithManager(mgr ctrl.Manager) error { 
 		Owns(&networkingv1.NetworkPolicy{}).
 		Watches(&corev1.Namespace{}, mapNamespace, builder.WithPredicates(nsPred)).
 		Watches(&platformv1alpha1.EnvironmentLeasePolicy{}, mapPolicy).
+		Watches(&platformv1alpha1.EnvironmentTemplate{}, mapTemplate).
 		Watches(&platformv1alpha1.ClusterTarget{}, mapClusterTarget).
 		WithOptions(controller.Options{MaxConcurrentReconciles: 4}).
 		Named("environmentlease").

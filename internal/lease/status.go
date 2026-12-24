@@ -52,7 +52,25 @@ func StatusEqual(a, b platformv1alpha1.EnvironmentLeaseStatus) bool {
 	if !suspensionStatusEqual(a.Suspension, b.Suspension) {
 		return false
 	}
+	if !resolvedTemplateEqual(a.ResolvedTemplate, b.ResolvedTemplate) {
+		return false
+	}
 	return conditionsEqual(a.Conditions, b.Conditions)
+}
+
+func resolvedTemplateEqual(a, b *platformv1alpha1.ResolvedTemplateStatus) bool {
+	if a == nil && b == nil {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	return a.TemplateName == b.TemplateName &&
+		a.TemplateUID == b.TemplateUID &&
+		a.TemplateGeneration == b.TemplateGeneration &&
+		a.ConfigHash == b.ConfigHash &&
+		a.PolicyName == b.PolicyName &&
+		a.ResolvedAt.Equal(&b.ResolvedAt)
 }
 
 func suspensionStatusEqual(a, b *platformv1alpha1.SuspensionStatus) bool {
@@ -206,6 +224,9 @@ func DeepCopyStatus(s platformv1alpha1.EnvironmentLeaseStatus) platformv1alpha1.
 	}
 	if s.Suspension != nil {
 		out.Suspension = s.Suspension.DeepCopy()
+	}
+	if s.ResolvedTemplate != nil {
+		out.ResolvedTemplate = s.ResolvedTemplate.DeepCopy()
 	}
 	return out
 }

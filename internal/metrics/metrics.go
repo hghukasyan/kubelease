@@ -100,6 +100,20 @@ var (
 		Help: "Total leases rejected for policy violations",
 	})
 
+	// TemplateResolutionsTotal counts template resolution outcomes.
+	// Label "result" is bounded to fresh|snapshot.
+	TemplateResolutionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "kubelease_template_resolutions_total",
+		Help: "Total EnvironmentTemplate resolutions by result",
+	}, []string{"result"})
+
+	// TemplateRejectionsTotal counts template resolution failures.
+	// Label "reason" is a bounded enum; never template or lease names.
+	TemplateRejectionsTotal = prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "kubelease_template_rejections_total",
+		Help: "Total EnvironmentTemplate resolution rejections by reason",
+	}, []string{"reason"})
+
 	// ClusterTargets is the number of ClusterTarget objects by readiness.
 	// Label "ready" is bounded to true|false.
 	ClusterTargets = prometheus.NewGaugeVec(prometheus.GaugeOpts{
@@ -221,6 +235,8 @@ func init() {
 		IdleExpirationsTotal,
 		ManualExpirationsTotal,
 		PolicyRejectionsTotal,
+		TemplateResolutionsTotal,
+		TemplateRejectionsTotal,
 		ClusterTargets,
 		RemoteOperationsTotal,
 		ClusterConnectionFailuresTotal,

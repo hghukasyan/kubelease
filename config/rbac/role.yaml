@@ -114,6 +114,7 @@ rules:
   - platform.kubelease.io
   resources:
   - environmentleasepolicies
+  - environmenttemplates
   verbs:
   - get
   - list
