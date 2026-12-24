@@ -1,0 +1,449 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.17.2
+  name: environmenttemplates.platform.kubelease.io
+spec:
+  group: platform.kubelease.io
+  names:
+    kind: EnvironmentTemplate
+    listKind: EnvironmentTemplateList
+    plural: environmenttemplates
+    shortNames:
+    - envtemplate
+    - etmpl
+    singular: environmenttemplate
+  scope: Cluster
+  versions:
+  - additionalPrinterColumns:
+    - jsonPath: .spec.ttl
+      name: TTL
+      type: string
+    - jsonPath: .spec.maxTTL
+      name: MaxTTL
+      type: string
+    - jsonPath: .spec.policyRef.name
+      name: Policy
+      type: string
+    - jsonPath: .metadata.creationTimestamp
+      name: Age
+      type: date
+    name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        description: |-
+          EnvironmentTemplate is a cluster-scoped, platform-approved environment blueprint.
+          Leases instantiate a template via spec.templateRef. Resolution snapshots the
+          effective configuration so later template edits do not silently mutate a
+          provisioned environment.
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: |-
+              EnvironmentTemplateSpec is an approved, reusable environment blueprint.
+              Templates never embed Secrets, executable commands, or arbitrary
+              cluster-scoped resources.
+            properties:
+              access:
+                description: Access optionally restricts which leases may instantiate
+                  this template.
+                properties:
+                  mode:
+                    description: |-
+                      Mode defaults to Public when Access is set without Mode.
+                      Restricted without a Selector fails closed.
+                    enum:
+                    - Public
+                    - Restricted
+                    type: string
+                  selector:
+                    description: Selector matches EnvironmentLease metadata.labels
+                      when Mode=Restricted.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+              allowedOverrides:
+                description: |-
+                  AllowedOverrides lists lease fields that may override template defaults.
+                  When omitted, the controller allows ttl, maxTTL, idleTTL, owner,
+                  namespace.name, and namespace.generateName.
+                  An empty list permits no overrides except lease identity fields.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+              cleanupPolicy:
+                description: CleanupPolicy is the default remote cleanup behavior.
+                properties:
+                  mode:
+                    default: RequireRemoteCleanup
+                    description: Mode defaults to RequireRemoteCleanup when unset.
+                    enum:
+                    - RequireRemoteCleanup
+                    - BestEffort
+                    type: string
+                type: object
+              clusterRef:
+                description: |-
+                  ClusterRef pins instantiating leases to a ClusterTarget when the lease
+                  omits cluster targeting. Mutually exclusive with Placement.
+                properties:
+                  name:
+                    description: Name of the referent.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              idleTTL:
+                description: IdleTTL is the default idle expiration window.
+                type: string
+              limits:
+                description: Limits is the default LimitRange.
+                properties:
+                  default:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Default are default limits applied to containers
+                      that omit limits.
+                    type: object
+                  defaultRequest:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: DefaultRequest are default requests applied to containers
+                      that omit requests.
+                    type: object
+                  max:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Max is the maximum amount of resources a container
+                      may request/limit.
+                    type: object
+                  min:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Min is the minimum amount of resources a container
+                      may request/limit.
+                    type: object
+                type: object
+              maxTTL:
+                description: MaxTTL is the default and ceiling maximum lifetime for
+                  instantiating leases.
+                type: string
+              namespace:
+                description: Namespace is the default managed Namespace configuration.
+                properties:
+                  annotations:
+                    additionalProperties:
+                      type: string
+                    description: Annotations are applied to the managed Namespace.
+                    type: object
+                  generateName:
+                    description: |-
+                      GenerateName is a prefix used with Kubernetes generateName semantics when
+                      Name is empty. Example: "preview-" yields names like "preview-r82jx".
+                    type: string
+                  labels:
+                    additionalProperties:
+                      type: string
+                    description: |-
+                      Labels are applied to the managed Namespace (in addition to KubeLease
+                      management labels).
+                    type: object
+                  name:
+                    description: |-
+                      Name, if set, creates a Namespace with this exact name. Takes precedence
+                      over GenerateName. Must not be a protected system namespace.
+                    type: string
+                type: object
+              networkPolicy:
+                description: NetworkPolicy is the default NetworkPolicy configuration.
+                properties:
+                  defaultDeny:
+                    description: DefaultDeny, when true, creates a default-deny NetworkPolicy.
+                    type: boolean
+                type: object
+              placement:
+                description: |-
+                  Placement is the default ClusterTarget selector.
+                  Mutually exclusive with ClusterRef.
+                properties:
+                  selector:
+                    description: |-
+                      Selector matches ClusterTarget scheduling labels (prefer metadata.labels
+                      with kubelease.io/* keys; spec.labels are also considered).
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+              policyRef:
+                description: |-
+                  PolicyRef is the default EnvironmentLeasePolicy.
+                  A lease policyRef may override this only when policyRef is allowed.
+                properties:
+                  name:
+                    description: Name of the referent.
+                    minLength: 1
+                    type: string
+                required:
+                - name
+                type: object
+              quota:
+                description: Quota is the default ResourceQuota.
+                properties:
+                  limits:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Limits are summed into ResourceQuota hard as limits.<resource>.
+                    type: object
+                  requests:
+                    additionalProperties:
+                      anyOf:
+                      - type: integer
+                      - type: string
+                      pattern: ^(\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))(([KMGTPE]i)|[numkMGTPE]|([eE](\+|-)?(([0-9]+(\.[0-9]*)?)|(\.[0-9]+))))?$
+                      x-kubernetes-int-or-string: true
+                    description: Requests are summed into ResourceQuota hard as requests.<resource>.
+                    type: object
+                type: object
+              renewable:
+                description: Renewable is the default renewability. Pointer distinguishes
+                  unset from false.
+                type: boolean
+              suspension:
+                description: |-
+                  Suspension is the default opt-in hibernation policy.
+                  Runtime desiredState / resumeAt remain on the lease.
+                properties:
+                  desiredState:
+                    default: Active
+                    description: |-
+                      DesiredState is the requested hibernation state. Defaults to Active.
+                      kubectl kubelease suspend/resume patch this field.
+                    enum:
+                    - Active
+                    - Suspended
+                    type: string
+                  idleAfter:
+                    description: |-
+                      IdleAfter auto-suspends when lastActivityAt+idleAfter elapses.
+                      Independent of idleTTL: idleAfter hibernates; idleTTL expires.
+                      Must be greater than zero when set. Expiration still wins if idleTTL
+                      elapses first.
+                    type: string
+                  resumeAt:
+                    description: |-
+                      ResumeAt is set by kubectl kubelease resume. After an idle auto-suspend
+                      (desiredState stays Active), resume proceeds only when resumeAt is later
+                      than status.suspension.suspendedAt, unless resumeStrategy=OnActivity and
+                      lastActivityAt is later than suspendedAt.
+                    format: date-time
+                    type: string
+                  resumeStrategy:
+                    default: Manual
+                    description: ResumeStrategy defaults to Manual when unset.
+                    enum:
+                    - Manual
+                    - OnActivity
+                    type: string
+                  workloadSelector:
+                    description: |-
+                      WorkloadSelector optionally restricts eligible Deployments.
+                      Eligibility always also requires annotation kubelease.io/suspend=true.
+                    properties:
+                      matchExpressions:
+                        description: matchExpressions is a list of label selector
+                          requirements. The requirements are ANDed.
+                        items:
+                          description: |-
+                            A label selector requirement is a selector that contains values, a key, and an operator that
+                            relates the key and values.
+                          properties:
+                            key:
+                              description: key is the label key that the selector
+                                applies to.
+                              type: string
+                            operator:
+                              description: |-
+                                operator represents a key's relationship to a set of values.
+                                Valid operators are In, NotIn, Exists and DoesNotExist.
+                              type: string
+                            values:
+                              description: |-
+                                values is an array of string values. If the operator is In or NotIn,
+                                the values array must be non-empty. If the operator is Exists or DoesNotExist,
+                                the values array must be empty. This array is replaced during a strategic
+                                merge patch.
+                              items:
+                                type: string
+                              type: array
+                              x-kubernetes-list-type: atomic
+                          required:
+                          - key
+                          - operator
+                          type: object
+                        type: array
+                        x-kubernetes-list-type: atomic
+                      matchLabels:
+                        additionalProperties:
+                          type: string
+                        description: |-
+                          matchLabels is a map of {key,value} pairs. A single {key,value} in the matchLabels
+                          map is equivalent to an element of matchExpressions, whose key field is "key", the
+                          operator is "In", and the values array contains only "value". The requirements are ANDed.
+                        type: object
+                    type: object
+                    x-kubernetes-map-type: atomic
+                type: object
+                x-kubernetes-validations:
+                - message: idleAfter must be greater than zero
+                  rule: '!has(self.idleAfter) || duration(self.idleAfter) > duration(''0s'')'
+              ttl:
+                description: TTL is the default lifetime applied when a lease omits
+                  spec.ttl.
+                type: string
+              warnings:
+                description: Warnings are default warning durations before expiration.
+                items:
+                  type: string
+                type: array
+                x-kubernetes-list-type: set
+            type: object
+            x-kubernetes-validations:
+            - message: clusterRef and placement are mutually exclusive
+              rule: '!(has(self.clusterRef) && has(self.placement))'
+          status:
+            description: EnvironmentTemplateStatus is reserved for observed template
+              state.
+            properties:
+              observedGeneration:
+                description: ObservedGeneration is the most recent generation observed.
+                format: int64
+                type: integer
+            type: object
+        type: object
+    served: true
+    storage: true
+    subresources:
+      status: {}
