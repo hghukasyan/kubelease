@@ -42,16 +42,21 @@ func formatDuration(d time.Duration) string {
 	return fmt.Sprintf("%dm", m)
 }
 
+const (
+	outputJSON = "json"
+	outputYAML = "yaml"
+)
+
 func isMachineOutput(format string) bool {
-	return format == "json" || format == "yaml"
+	return format == outputJSON || format == outputYAML
 }
 
 func printObject(obj runtime.Object, format string) error {
 	switch format {
-	case "json":
+	case outputJSON:
 		s := json.NewSerializerWithOptions(json.DefaultMetaFactory, nil, nil, json.SerializerOptions{Pretty: true})
 		return s.Encode(obj, os.Stdout)
-	case "yaml":
+	case outputYAML:
 		s := json.NewSerializerWithOptions(json.DefaultMetaFactory, nil, nil, json.SerializerOptions{Yaml: true, Pretty: true})
 		return s.Encode(obj, os.Stdout)
 	default:

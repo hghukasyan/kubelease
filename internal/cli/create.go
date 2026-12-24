@@ -34,25 +34,31 @@ import (
 )
 
 type createOptions struct {
-	ttl           time.Duration
-	maxTTL        time.Duration
-	idleTTL       time.Duration
-	policy        string
-	owner         string
-	team          string
-	cpuRequest    string
-	memoryRequest string
-	cpuLimit      string
-	memoryLimit   string
-	renewable     bool
-	defaultDeny   bool
-	generateName  string
-	namespaceName string
-	wait          bool
-	timeout       time.Duration
-	warnings      []string
-	clusterRef    string
-	selectors     []string
+	ttl            time.Duration
+	maxTTL         time.Duration
+	idleTTL        time.Duration
+	policy         string
+	owner          string
+	team           string
+	cpuRequest     string
+	memoryRequest  string
+	cpuLimit       string
+	memoryLimit    string
+	renewable      bool
+	defaultDeny    bool
+	generateName   string
+	namespaceName  string
+	wait           bool
+	timeout        time.Duration
+	warnings       []string
+	clusterRef     string
+	selectors      []string
+	template       string
+	ttlSet         bool
+	maxTTLSet      bool
+	renewableSet   bool
+	generateSet    bool
+	defaultDenySet bool
 }
 
 func newCreateCommand(gf *GlobalFlags) *cobra.Command {
@@ -74,6 +80,7 @@ Examples:
   kubectl kubelease create demo --ttl 30m --max-ttl 2h
   kubectl kubelease create preview --ttl 8h --policy preview-default --default-deny
   kubectl kubelease create east --ttl 4h --selector kubelease.io/region=us-east
+  kubectl kubelease create payment-pr-123 --template backend-preview --ttl 4h
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -81,6 +88,11 @@ Examples:
 			if err != nil {
 				return err
 			}
+			opts.ttlSet = cmd.Flags().Changed("ttl")
+			opts.maxTTLSet = cmd.Flags().Changed("max-ttl")
+			opts.renewableSet = cmd.Flags().Changed("renewable")
+			opts.generateSet = cmd.Flags().Changed("generate-name")
+			opts.defaultDenySet = cmd.Flags().Changed("default-deny")
 			return runCreate(cmd.Context(), c, args[0], opts)
 		},
 	}
@@ -104,44 +116,57 @@ Examples:
 	cmd.Flags().StringSliceVar(&opts.warnings, "warning", nil, "Warning durations before expiry (e.g. 1h,15m)")
 	cmd.Flags().StringVar(&opts.clusterRef, "cluster-ref", "", "Exact ClusterTarget name (mutually exclusive with --selector)")
 	cmd.Flags().StringSliceVar(&opts.selectors, "selector", nil, "Placement matchLabels key=value (repeatable; exclusive with --cluster-ref)")
+	cmd.Flags().StringVar(&opts.template, "template", "", "EnvironmentTemplate name to instantiate")
 
 	return cmd
 }
 
 // BuildLease constructs an EnvironmentLease from create options (testable).
 func BuildLease(name string, opts *createOptions) (*platformv1alpha1.EnvironmentLease, error) {
-	if opts.ttl <= 0 && opts.policy == "" {
-		return nil, fmt.Errorf("--ttl must be greater than zero (or set --policy with a default)")
+	templated := opts.template != ""
+	if opts.ttl <= 0 && opts.policy == "" && !templated {
+		return nil, fmt.Errorf("--ttl must be greater than zero (or set --policy or --template with a default)")
 	}
 	maxTTL := opts.maxTTL
-	if maxTTL == 0 && opts.ttl > 0 {
+	if maxTTL == 0 && opts.ttl > 0 && (!templated || opts.maxTTLSet || opts.ttlSet) {
 		maxTTL = opts.ttl
 	}
 	if opts.ttl > 0 && maxTTL > 0 && maxTTL < opts.ttl {
 		return nil, fmt.Errorf("--max-ttl must be >= --ttl")
 	}
 
+	generateName := opts.generateName
+	if templated && !opts.generateSet {
+		generateName = ""
+	}
 	leaseObj := &platformv1alpha1.EnvironmentLease{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
 		Spec: platformv1alpha1.EnvironmentLeaseSpec{
-			Renewable: ptr.To(opts.renewable),
 			Owner: platformv1alpha1.OwnerSpec{
 				Name: opts.owner,
 				Team: opts.team,
 			},
 			Namespace: platformv1alpha1.NamespaceSpec{
-				GenerateName: opts.generateName,
+				GenerateName: generateName,
 				Name:         opts.namespaceName,
-				Labels: map[string]string{
-					"environment": "preview",
-				},
 			},
 		},
+	}
+	if !templated {
+		leaseObj.Spec.Renewable = ptr.To(opts.renewable)
+		leaseObj.Spec.Namespace.Labels = map[string]string{
+			"environment": "preview",
+		}
+	} else if opts.renewableSet {
+		leaseObj.Spec.Renewable = ptr.To(opts.renewable)
+	}
+	if opts.template != "" {
+		leaseObj.Spec.TemplateRef = &platformv1alpha1.LocalObjectReference{Name: opts.template}
 	}
 	if opts.policy != "" {
 		leaseObj.Spec.PolicyRef = &platformv1alpha1.LocalObjectReference{Name: opts.policy}
 	}
-	if opts.ttl > 0 {
+	if opts.ttl > 0 && (!templated || opts.ttlSet) {
 		leaseObj.Spec.TTL = &metav1.Duration{Duration: opts.ttl}
 	}
 	if maxTTL > 0 {
@@ -159,51 +184,61 @@ func BuildLease(name string, opts *createOptions) (*platformv1alpha1.Environment
 		leaseObj.Spec.Warnings = append(leaseObj.Spec.Warnings, metav1.Duration{Duration: d})
 	}
 
-	if opts.cpuRequest != "" || opts.memoryRequest != "" || opts.cpuLimit != "" || opts.memoryLimit != "" {
-		q := &platformv1alpha1.QuotaSpec{
-			Requests: corev1.ResourceList{},
-			Limits:   corev1.ResourceList{},
-		}
-		if opts.cpuRequest != "" {
-			q.Requests[corev1.ResourceCPU] = resource.MustParse(opts.cpuRequest)
-		}
-		if opts.memoryRequest != "" {
-			q.Requests[corev1.ResourceMemory] = resource.MustParse(opts.memoryRequest)
-		}
-		if opts.cpuLimit != "" {
-			q.Limits[corev1.ResourceCPU] = resource.MustParse(opts.cpuLimit)
-		}
-		if opts.memoryLimit != "" {
-			q.Limits[corev1.ResourceMemory] = resource.MustParse(opts.memoryLimit)
-		}
-		leaseObj.Spec.Quota = q
-	}
-
-	if opts.defaultDeny {
+	applyCreateQuota(leaseObj, opts)
+	if opts.defaultDeny && (!templated || opts.defaultDenySet) {
 		leaseObj.Spec.NetworkPolicy = &platformv1alpha1.NetworkPolicySpec{DefaultDeny: true}
 	}
+	if err := applyCreatePlacement(leaseObj, opts); err != nil {
+		return nil, err
+	}
+	return leaseObj, nil
+}
 
+func applyCreateQuota(leaseObj *platformv1alpha1.EnvironmentLease, opts *createOptions) {
+	if opts.cpuRequest == "" && opts.memoryRequest == "" && opts.cpuLimit == "" && opts.memoryLimit == "" {
+		return
+	}
+	q := &platformv1alpha1.QuotaSpec{
+		Requests: corev1.ResourceList{},
+		Limits:   corev1.ResourceList{},
+	}
+	if opts.cpuRequest != "" {
+		q.Requests[corev1.ResourceCPU] = resource.MustParse(opts.cpuRequest)
+	}
+	if opts.memoryRequest != "" {
+		q.Requests[corev1.ResourceMemory] = resource.MustParse(opts.memoryRequest)
+	}
+	if opts.cpuLimit != "" {
+		q.Limits[corev1.ResourceCPU] = resource.MustParse(opts.cpuLimit)
+	}
+	if opts.memoryLimit != "" {
+		q.Limits[corev1.ResourceMemory] = resource.MustParse(opts.memoryLimit)
+	}
+	leaseObj.Spec.Quota = q
+}
+
+func applyCreatePlacement(leaseObj *platformv1alpha1.EnvironmentLease, opts *createOptions) error {
 	if opts.clusterRef != "" && len(opts.selectors) > 0 {
-		return nil, fmt.Errorf("--cluster-ref and --selector are mutually exclusive")
+		return fmt.Errorf("--cluster-ref and --selector are mutually exclusive")
 	}
 	if opts.clusterRef != "" {
 		leaseObj.Spec.ClusterRef = &platformv1alpha1.LocalObjectReference{Name: opts.clusterRef}
 	}
-	if len(opts.selectors) > 0 {
-		match := map[string]string{}
-		for _, s := range opts.selectors {
-			k, v, ok := strings.Cut(s, "=")
-			if !ok || k == "" {
-				return nil, fmt.Errorf("invalid --selector %q (want key=value)", s)
-			}
-			match[k] = v
-		}
-		leaseObj.Spec.Placement = &platformv1alpha1.PlacementSpec{
-			Selector: &metav1.LabelSelector{MatchLabels: match},
-		}
+	if len(opts.selectors) == 0 {
+		return nil
 	}
-
-	return leaseObj, nil
+	match := map[string]string{}
+	for _, s := range opts.selectors {
+		k, v, ok := strings.Cut(s, "=")
+		if !ok || k == "" {
+			return fmt.Errorf("invalid --selector %q (want key=value)", s)
+		}
+		match[k] = v
+	}
+	leaseObj.Spec.Placement = &platformv1alpha1.PlacementSpec{
+		Selector: &metav1.LabelSelector{MatchLabels: match},
+	}
+	return nil
 }
 
 func runCreate(ctx context.Context, c client.Client, name string, opts *createOptions) error {
